@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Fake hc for factory-watch tests. State lives in $FAKE_DIR:
+  terms.json        {"terminals": [ {hc get object}, ... ]}
+  screens/<addr>    screen text for hc read
+  calls.log         one JSON array per call (argv)
+Mutating commands change terms.json like the real hc would."""
+import json
+import os
+import sys
+
+D = os.environ["FAKE_DIR"]
+args = sys.argv[1:]
+with open(os.path.join(D, "calls.log"), "a") as f:
+    f.write(json.dumps(["hc"] + args) + "\n")
+path = os.path.join(D, "terms.json")
+data = json.load(open(path))
+terms = data["terminals"]
+
+
+def find(x):
+    return next((t for t in terms if x in (t["address"], t.get("name"))), None)
+
+
+def save():
+    json.dump(data, open(path, "w"), indent=1)
+
+
+cmd = args[0] if args else ""
+if cmd == "ls":
+    print(json.dumps({"terminals": [{"address": t["address"], "state": t.get("state", "live")} for t in terms]}))
+elif cmd == "get":
+    t = find(args[1])
+    print(json.dumps(t if t else {"error": {"kind": "not_found"}}))
+elif cmd == "read":
+    p = os.path.join(D, "screens", args[1])
+    print(open(p).read() if os.path.exists(p) else "")
+elif cmd == "label":
+    t = find(args[1])
+    for kv in args[2:]:
+        k, v = kv.split("=", 1)
+        t.setdefault("labels", {})[k] = v
+    save()
+elif cmd == "kill":
+    data["terminals"] = [t for t in terms if t is not find(args[1])]
+    save()
+elif cmd == "run":
+    name = args[args.index("--name") + 1]
+    parent = args[args.index("--parent") + 1] if "--parent" in args else None
+    addr = "t9" + str(len(terms))
+    terms.append({"address": addr, "name": name, "parent": parent, "state": "live",
+                  "labels": {"factory.engine": "go"}, "status": {"state": "working"}})
+    save()
+    print(json.dumps({"address": addr, "name": name, "first_message": {"sent": True}}))
+elif cmd in ("send", "interrupt", "wait", "keys"):
+    print("{}")
+elif cmd == "events":
+    sys.exit(0)
+else:
+    print(json.dumps({"error": {"kind": "unknown", "message": cmd}}))
+    sys.exit(1)

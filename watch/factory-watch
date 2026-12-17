@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""factory-watch: hand factory roles over from Claude to OpenCode Go when
+Claude hits its usage limit in the middle of a task.
+
+  factory-watch status                       factory terminals and their state
+  factory-watch fallback <terminal>|--all    move a role to OpenCode Go now
+          [--yes] [--dry-run]                (asks first unless --yes)
+  factory-watch fallback --undo              use Claude again for new launches
+  factory-watch run                          the watcher loop (started by systemd)
+  factory-watch start|stop                   start/stop the watcher service
+  factory-watch log [N]                      last N log lines (default 40)
+
+A factory terminal is one started through factory-agent, which labels it
+factory.engine=claude|go. Only Claude terminals are watched.
+"""
+import fcntl
+import json
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+
+
+def setting(name, rendered, default):
+    """Env FACTORY_WATCH_<name>, else the value filled in at install, else default."""
+    v = os.environ.get("FACTORY_WATCH_" + name)
+    if v is None and not rendered.startswith("@"):
+        v = rendered
+    if v is None or v == "":
+        return default
+    return type(default)(v) if not isinstance(default, bool) else v not in ("0", "false", "no", "")
+
+
+AUTO = setting("AUTO", "@WATCH_AUTO@", True)
+INTERVAL = setting("INTERVAL", "@WATCH_INTERVAL@", 60)
+IDLE_EXIT = setting("IDLE_EXIT", "@WATCH_IDLE_EXIT@", 600)
+MAX_HANDOVERS = setting("MAX_HANDOVERS", "@WATCH_MAX_HANDOVERS@", 2)
+NOTIFY = setting("NOTIFY", "@WATCH_NOTIFY@", True)
+
+HC = os.environ.get("FACTORY_HC") or "hc"
+HERDR_TASK = os.environ.get("FACTORY_HERDR_TASK") or "herdr-task"
+FACTORY_AGENT = (os.environ.get("FACTORY_AGENT_BIN")
+                 or shutil.which("factory-agent")
+                 or os.path.join(HOME, ".local/bin/factory-agent"))
+STATE_HOME = os.environ.get("FACTORY_WATCH_HOME") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "software-factory")
+SERVICE = "software-factory-watch.service"
+
+# --- Claude usage-limit detection --------------------------------------------
+# From real Claude Code limit screens and messages (see watch/limit-samples.txt).
+LIMIT_RX = re.compile("|".join([
+    r"hit your (?:weekly |usage |monthly spend |channel's monthly spend )?limit",
+    r"\d+-hour limit reached",
+    r"reached your \S+ limit",
+    r"out of (?:usage credits|extra usage)",
+    r"usage limit reached",
+    r"usage credits ran out",
+    r"credit balance is too low",
+    r"insufficient balance",
+    r"requires usage credits",
+    r"automatic continue stopped after repeated usage limit hits",
+    r"stop and wait for limit to reset",
+]), re.I)
+RESET_RX = re.compile(r"limit has reset|has reset its usage limit", re.I)
+TAIL_LINES = 30
+
+
+def limit_line(text):
+    """The limit message if the end of `text` shows Claude at a usage limit."""
+    lines = [l for l in text.splitlines() if l.strip()][-TAIL_LINES:]
+    hit, hit_at, reset_at = None, -1, -1
+    for i, line in enumerate(lines):
+        if LIMIT_RX.search(line):
+            hit, hit_at = line.strip(), i
+        if RESET_RX.search(line):
+            reset_at = i
+    return hit if hit and hit_at > reset_at else None
+
+
+# --- helpers ------------------------------------------------------------------
+def sh(args, timeout=60, check=False):
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        if check:
+            raise RuntimeError(f"{args[0]}: {e}")
+        return 1, "", str(e)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{' '.join(args[:3])}: {p.stderr.strip() or p.stdout.strip()}")
+    return p.returncode, p.stdout, p.stderr
+
+
+def jsonout(args, timeout=60):
+    code, out, err = sh(args, timeout)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return None
+
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+    print(line, flush=True)
+    os.makedirs(STATE_HOME, exist_ok=True)
+    with open(os.path.join(STATE_HOME, "watch.log"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def notify(msg):
+    if NOTIFY and shutil.which("notify-send"):
+        sh(["notify-send", "-a", "software-factory", "Software factory", msg], timeout=10)
+
+
+class State:
+    """Handover counters and pending queue adoptions, kept across restarts."""
+
+    def __init__(self):
+        os.makedirs(STATE_HOME, exist_ok=True)
+        self.path = os.path.join(STATE_HOME, "watch.json")
+
+    def __enter__(self):
+        self.lockf = open(os.path.join(STATE_HOME, "watch.lock"), "w")
+        fcntl.flock(self.lockf, fcntl.LOCK_EX)
+        try:
+            self.data = json.load(open(self.path, encoding="utf-8"))
+        except (OSError, ValueError):
+            self.data = {}
+        self.data.setdefault("handovers", {})
+        self.data.setdefault("pending", [])
+        return self
+
+    def __exit__(self, exc_type, *exc):
+        if exc_type is not None:
+            fcntl.flock(self.lockf, fcntl.LOCK_UN)
+            self.lockf.close()
+            return False
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path)
+        fcntl.flock(self.lockf, fcntl.LOCK_UN)
+        self.lockf.close()
+
+
+# --- terminals ------------------------------------------------------------------
+def live_terminals():
+    data = jsonout([HC, "ls", "--json"]) or {}
+    out = []
+    for t in data.get("terminals", []):
+        if t.get("state") != "live":
+            continue
+        full = jsonout([HC, "get", t["address"], "--json"])
+        if full and full.get("state") == "live":
+            out.append(full)
+    return out
+
+
+def labels(t):
+    return t.get("labels") or {}
+
+
+def argv_text(t):
+    return " ".join(t.get("argv") or [])
+
+
+def is_factory(t):
+    return ("factory.engine" in labels(t) or (t.get("template") or "").startswith("factory-")
+            or "factory-agent" in argv_text(t))
+
+
+def engine(t):
+    e = labels(t).get("factory.engine")
+    if e:
+        return e
+    fg = ((t.get("foreground") or {}).get("name") or "").lower()
+    return "claude" if "claude" in fg else "go" if "opencode" in fg else "?"
+
+
+def role(t):
+    if t.get("template"):
+        return t["template"]
+    m = re.search(r"--agent\s+(\S+)", argv_text(t))
+    return m.group(1) if m else (t.get("name") or t["address"])
+
+
+def status_of(t):
+    return (t.get("status") or {}).get("state") or "?"
+
+
+def label_of(t):
+    return f"{t['name']} ({t['address']})" if t.get("name") else t["address"]
+
+
+def screen(addr, lines=0):
+    code, out, _ = sh([HC, "read", addr, "--lines", str(lines)])
+    return out if code == 0 else ""
+
+
+def limited(t):
+    if status_of(t) == "working":
+        return None
+    return limit_line(screen(t["address"]))
+
+
+def queue_map(terms):
+    """address -> {runId, taskId, taskTitle, project} for terminals run by the task queue."""
+    if not shutil.which(HERDR_TASK) and not os.path.exists(HERDR_TASK):
+        return {}
+    cwd = next((t.get("cwd") for t in terms if t.get("cwd")), HOME)
+    data = jsonout([HERDR_TASK, "agent", "list", "--project", cwd]) or {}
+    out = {}
+    for a in data.get("liveAgents", []):
+        if not a.get("runId"):
+            continue
+        project = None
+        try:
+            pid = json.loads(a.get("projectId") or "null")
+            project = pid[1] if isinstance(pid, list) else None
+        except ValueError:
+            pass
+        out[a["address"]] = {"runId": a["runId"], "taskId": a.get("taskId"),
+                             "taskTitle": a.get("taskTitle"), "project": project}
+    # The queue opens its agents in the project folder, so the active runs of
+    # the projects at the factory terminals' folders cover agents the tracker
+    # doesn't recognise as agents yet.
+    for folder in sorted({t.get("cwd") for t in terms if t.get("cwd") and is_factory(t)}):
+        st = jsonout([HERDR_TASK, "queue", "status", "--project", folder]) or {}
+        if not st.get("exists"):
+            continue
+        for r in st.get("activeRuns") or []:
+            if r.get("terminal") and r["terminal"] not in out:
+                out[r["terminal"]] = {"runId": r["runId"], "taskId": r.get("taskId"),
+                                      "taskTitle": r.get("taskTitle"), "project": folder}
+    return out
+
+
+# --- handover -------------------------------------------------------------------
+def clip(text, limit):
+    return text if len(text) <= limit else text[:limit] + "\n[...]"
+
+
+def history_excerpts(addr):
+    full = [l.rstrip() for l in screen(addr, 3000).splitlines()]
+    full = [l for l in full if l.strip()]
+    head = clip("\n".join(full[:60]), 3500)
+    tail = clip("\n".join(full[-80:]), 4500)
+    return head, tail
+
+
+def new_name(t, taken):
+    base = (t.get("name") or role(t) or t["address"]).lower()
+    base = re.sub(r"-go\d*$", "", re.sub(r"[^a-z0-9_-]", "-", base))[:26] or "role"
+    for n in [base + "-go"] + [f"{base}-go{i}" for i in range(2, 50)]:
+        if n not in taken:
+            return n
+    return f"{base}-go{int(time.time()) % 10000}"
+
+
+def takeover_message(t, reason, kids, head, tail, report_to):
+    kid_names = ", ".join(label_of(k) for k in kids) or "none"
+    parts = [
+        f"You are taking over from {label_of(t)} (role {role(t)}), which stopped because "
+        f"Claude hit its usage limit ({reason}). Continue its task on this model.",
+        "Before doing anything, check the repository state (git status, git diff) and the "
+        "output below; continue from there and don't redo finished work.",
+        f"Agents it started that are still running, which you now coordinate (collect results "
+        f"with hc wait / hc read, steer with hc send): {kid_names}.",
+    ]
+    if report_to:
+        parts.append(f"Report to {report_to} with hc send when done or blocked, as the original task says.")
+    parts.append("Beginning of its session (contains the original task):\n" + head)
+    parts.append("End of its screen:\n" + tail)
+    return "\n\n".join(parts)
+
+
+def plan_for(t, terms, qmap, reason, force=False):
+    """List of (description, action) steps for moving terminal t to OpenCode Go."""
+    addr = t["address"]
+    claude_model = labels(t).get("factory.claude") or "opus"
+    go_model = labels(t).get("factory.fallback") or "the OpenCode Go fallback"
+    kids = [k for k in terms if k.get("parent") == addr]
+    q = qmap.get(addr)
+    steps = [(f"mark Claude ({claude_model}) as unavailable, so new launches use OpenCode Go",
+              lambda: sh([FACTORY_AGENT, "--mark-down", claude_model], check=True))]
+    if status_of(t) == "working" and force:
+        steps.append((f"interrupt {label_of(t)} (it is working)",
+                      lambda: sh([HC, "interrupt", addr])))
+    head, tail = history_excerpts(addr)
+
+    if q:
+        project = q["project"] or t.get("cwd") or HOME
+        steps.append((f"stop tracking task \"{q['taskTitle']}\" in the queue; it returns to the queue "
+                      f"and is relaunched on {go_model} (auto mode: now; manual mode: when you press Start)",
+                      lambda: sh([HERDR_TASK, "run", "stop", "--run", q["runId"], "--project", project], check=True)))
+        if kids:
+            steps.append((f"keep {label_of(t)} open until its {len(kids)} running agent(s) finish, and stop it "
+                          f"from resuming on its own", lambda: sh([HC, "label", addr, "factory.superseded=1"], check=True)))
+        else:
+            steps.append((f"close {label_of(t)}", lambda: sh([HC, "kill", addr])))
+
+        def remember():
+            msg = takeover_message(t, reason, kids, head, tail, None)
+            with State() as st:
+                st.data["pending"].append({"taskId": q["taskId"], "old": addr, "msg": msg,
+                                           "title": q["taskTitle"], "since": time.time()})
+        steps.append(("send the relaunched lead a takeover note (repo state, agents to adopt)", remember))
+        return steps
+
+    parent = t.get("parent")
+    parent_live = parent and any(x["address"] == parent for x in terms)
+    name = new_name(t, {x.get("name") for x in terms if x.get("name")})
+    msg = takeover_message(t, reason, kids, head, tail, parent if parent_live else None)
+    where = ["--parent", parent] if parent_live else ["--no-parent"]
+    base = [HC, "run", "--bg", "--json", "--name", name, "--cwd", t.get("cwd") or HOME] + where
+
+    def launch():
+        if t.get("template"):
+            res = jsonout(base + [t["template"], msg], timeout=120)
+            if not res or res.get("error"):
+                raise RuntimeError(f"launch failed: {res}")
+            if not (res.get("first_message") or {}).get("sent"):
+                raise RuntimeError(f"{name} started but the takeover note was not delivered; see hc read {name}")
+        else:
+            argv = t.get("argv") or []
+            res = jsonout(base + ["--"] + argv, timeout=120)
+            if not res or res.get("error"):
+                raise RuntimeError(f"launch failed: {res}")
+            sh([HC, "wait", name, "--timeout", "90"], timeout=120)
+            sh([HC, "send", name, msg], check=True)
+    steps.append((f"start {name} ({t.get('template') or 'same command'}) in {t.get('cwd')} on {go_model} "
+                  f"with a takeover note" + (f", reporting to {parent}" if parent_live else ""), launch))
+    if parent_live:
+        steps.append((f"tell {parent} that {label_of(t)} was replaced by {name}",
+                      lambda: sh([HC, "send", parent, f"factory-watch: {label_of(t)} ({role(t)}) hit Claude's "
+                                  f"usage limit and was replaced by {name} on OpenCode Go. Use {name} from now on."])))
+    if kids:
+        steps.append((f"keep {label_of(t)} open until its {len(kids)} running agent(s) finish, and stop it "
+                      f"from resuming on its own", lambda: sh([HC, "label", addr, "factory.superseded=1"], check=True)))
+    else:
+        steps.append((f"close {label_of(t)}", lambda: sh([HC, "kill", addr])))
+    return steps
+
+
+def handover_key(t, qmap):
+    q = qmap.get(t["address"])
+    if q:
+        return "task:" + str(q["taskId"])
+    return "term:" + re.sub(r"-go\d*$", "", t.get("name") or t["address"])
+
+
+def do_handover(t, terms, qmap, reason, force=False, dry=False, confirm=None):
+    key = handover_key(t, qmap)
+    with State() as st:
+        count = st.data["handovers"].get(key, 0)
+    if count >= MAX_HANDOVERS and not force:
+        msg = f"{label_of(t)} hit Claude's limit again, but it was already handed over {count} times; needs you"
+        log(msg)
+        notify(msg)
+        sh([HC, "label", t["address"], "factory.notified=1"])
+        return False
+    steps = plan_for(t, terms, qmap, reason, force)
+    print(f"Move {label_of(t)} ({role(t)}) to OpenCode Go" + (f" [{reason}]" if reason else "") + ":")
+    for i, (desc, _) in enumerate(steps, 1):
+        print(f"  {i}. {desc}")
+    if dry:
+        return True
+    if confirm and not confirm():
+        print("Nothing changed.")
+        return False
+    for desc, action in steps:
+        action()
+    with State() as st:
+        st.data["handovers"][key] = count + 1
+    msg = f"{label_of(t)} ({role(t)}) moved to OpenCode Go: {reason}"
+    log(msg)
+    notify(msg)
+    return True
+
+
+# --- watcher loop -------------------------------------------------------------------
+def maintain(terms, qmap):
+    """Superseded old leads and pending queue takeover notes."""
+    busy = False
+    for t in terms:
+        if labels(t).get("factory.superseded") != "1":
+            continue
+        busy = True
+        if status_of(t) == "working":
+            sh([HC, "interrupt", t["address"]])
+            log(f"{label_of(t)} was replaced but started working again; interrupted it")
+        elif not any(k.get("parent") == t["address"] for k in terms):
+            sh([HC, "kill", t["address"]])
+            log(f"{label_of(t)}: its agents finished; closed it")
+    with State() as st:
+        keep = []
+        for p in st.data["pending"]:
+            if time.time() - p.get("since", 0) > 86400:
+                log(f"gave up waiting for the queue to relaunch \"{p.get('title')}\"")
+                continue
+            new = next((a for a, q in qmap.items() if q["taskId"] == p["taskId"] and a != p["old"]), None)
+            nt = next((x for x in terms if x["address"] == new), None)
+            if nt and (nt.get("turn") or 0) >= 1:
+                code, _, err = sh([HC, "send", new, p["msg"]])
+                if code == 0:
+                    log(f"sent the takeover note for \"{p.get('title')}\" to {label_of(nt)}")
+                    continue
+                log(f"could not send the takeover note to {new}: {err.strip()}")
+            keep.append(p)
+        st.data["pending"] = keep
+        busy = busy or bool(keep)
+    return busy
+
+
+def scan():
+    """One pass. Returns True while there is something to watch."""
+    terms = live_terminals()
+    qmap = queue_map(terms)
+    busy = maintain(terms, qmap)
+    for t in terms:
+        lb = labels(t)
+        if lb.get("factory.engine") != "claude" or lb.get("factory.superseded") == "1":
+            continue
+        busy = True
+        if lb.get("factory.notified") == "1":
+            continue
+        reason = limited(t)
+        if not reason:
+            continue
+        if AUTO:
+            try:
+                do_handover(t, terms, qmap, reason)
+            except Exception as e:  # keep watching other terminals
+                log(f"handover of {label_of(t)} failed: {e}")
+                notify(f"Handover of {label_of(t)} failed: {e}. Try /fallback.")
+                sh([HC, "label", t["address"], "factory.notified=1"])
+        else:
+            msg = f"{label_of(t)} ({role(t)}) hit Claude's limit: {reason}. Run /fallback to move it to OpenCode Go."
+            log(msg)
+            notify(msg)
+            sh([HC, "label", t["address"], "factory.notified=1"])
+    return busy
+
+
+def run():
+    log(f"watcher started (auto={AUTO}, interval={INTERVAL}s, idle exit={IDLE_EXIT}s)")
+    last_busy = time.time()
+    events = None
+    while True:
+        try:
+            busy = scan()
+        except Exception as e:
+            log(f"scan failed: {e}")
+            busy = True
+        if busy:
+            last_busy = time.time()
+        elif time.time() - last_busy >= IDLE_EXIT:
+            log("nothing to watch; exiting")
+            return 0
+        if events is None or events.poll() is not None:
+            try:
+                events = subprocess.Popen([HC, "events", "--json", "--label", "factory.engine=claude"],
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            except OSError:
+                events = None
+        wait = min(INTERVAL, 10) if not busy else INTERVAL
+        deadline = time.time() + wait
+        # wake early on any change to a factory terminal, then let it settle
+        while events and time.time() < deadline:
+            r, _, _ = select.select([events.stdout], [], [], max(0, deadline - time.time()))
+            if not r:
+                break
+            if not events.stdout.readline():
+                break
+            time.sleep(2)
+            break
+        if not events:
+            time.sleep(wait)
+
+
+# --- CLI --------------------------------------------------------------------------
+def cmd_status():
+    terms = live_terminals()
+    qmap = queue_map(terms)
+    rows = []
+    for t in terms:
+        if not is_factory(t):
+            continue
+        lb = labels(t)
+        notes = []
+        if lb.get("factory.superseded") == "1":
+            notes.append("replaced, waiting for its agents")
+        q = qmap.get(t["address"])
+        if q:
+            notes.append(f"queue: {q['taskTitle']}")
+        lim = limited(t) if engine(t) == "claude" else None
+        if lim:
+            notes.append("LIMITED: " + lim[:60])
+        rows.append((label_of(t), role(t), engine(t), status_of(t), "; ".join(notes)))
+    if not rows:
+        print("No factory terminals running.")
+    else:
+        print(f"{'TERMINAL':<26} {'ROLE':<18} {'ENGINE':<7} {'STATE':<8} NOTES")
+        for r in rows:
+            print(f"{r[0]:<26} {r[1]:<18} {r[2]:<7} {r[3]:<8} {r[4]}")
+    code, out, _ = sh(["systemctl", "--user", "is-active", SERVICE], timeout=10)
+    print(f"\nwatcher: {out.strip() or 'not installed'}")
+    with State() as st:
+        for p in st.data["pending"]:
+            print(f"waiting for the queue to relaunch: {p.get('title')}")
+    return 0
+
+
+def cmd_fallback(args):
+    dry = "--dry-run" in args
+    yes = "--yes" in args or "-y" in args
+    rest = [a for a in args if not a.startswith("-")]
+    if "--undo" in args:
+        code, out, err = sh([FACTORY_AGENT, "--mark-up", rest[0] if rest else "opus"])
+        print((out or err).strip())
+        print("New launches will try Claude again. Agents already on OpenCode Go keep running there.")
+        return code
+    terms = live_terminals()
+    qmap = queue_map(terms)
+    if "--all" in args:
+        targets = [t for t in terms if is_factory(t) and engine(t) == "claude"
+                   and labels(t).get("factory.superseded") != "1"]
+    elif rest:
+        targets = [t for t in terms if rest[0] in (t["address"], t.get("name"))]
+        if not targets:
+            print(f"No live terminal called {rest[0]}. Run: factory-watch status")
+            return 1
+        t = targets[0]
+        if not is_factory(t):
+            print(f"{label_of(t)} is not a factory terminal; only factory roles can be moved.")
+            return 1
+        if engine(t) != "claude":
+            print(f"{label_of(t)} is already running on OpenCode Go.")
+            return 1
+    else:
+        print("Which terminal? Pass a name or address, or --all. Factory terminals:\n")
+        cmd_status()
+        return 2
+    if not targets:
+        print("No factory terminals running on Claude.")
+        return 0
+    for t in targets:
+        if status_of(t) == "working":
+            print(f"Warning: {label_of(t)} is working; it will be interrupted.")
+    if not dry and not yes and not sys.stdin.isatty():
+        for t in targets:
+            do_handover(t, terms, qmap, "manual fallback", force=True, dry=True)
+        print("\nRe-run with --yes to apply.")
+        return 3
+
+    def ask():
+        return yes or input("Proceed? [y/N] ").strip().lower().startswith(("y", "s"))
+    ok = True
+    for t in targets:
+        reason = limited(t) or "manual fallback"
+        try:
+            ok = do_handover(t, terms, qmap, reason, force=True, dry=dry, confirm=None if dry else ask) and ok
+        except Exception as e:
+            print(f"Failed: {e}")
+            ok = False
+    return 0 if ok else 1
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "fallback":
+        return cmd_fallback(argv[1:])
+    if cmd == "run":
+        return run()
+    if cmd == "scan":  # one pass, for tests and debugging
+        scan()
+        return 0
+    if cmd in ("start", "stop"):
+        code, out, err = sh(["systemctl", "--user", cmd, SERVICE], timeout=30)
+        print((out or err).strip() or f"watcher {cmd}ed")
+        return code
+    if cmd == "log":
+        n = int(argv[1]) if len(argv) > 1 else 40
+        try:
+            lines = open(os.path.join(STATE_HOME, "watch.log"), encoding="utf-8").read().splitlines()
+        except OSError:
+            lines = ["(no log yet)"]
+        print("\n".join(lines[-n:]))
+        return 0
+    print(__doc__)
+    return 0 if cmd in ("-h", "--help", "help") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

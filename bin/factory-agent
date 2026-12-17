@@ -7,6 +7,11 @@
 # factory-agent --mark-down <claude-model>   force fallback until the TTL expires
 # factory-agent --mark-up <claude-model>     forget the cached status
 # FACTORY_FORCE_GO=1                         always use the fallback
+# FACTORY_STATE_DIR                          where the up/down status lives
+# FACTORY_NO_WATCH=1                         don't start the watcher
+#
+# Inside Herdr it labels its own terminal (factory.engine=claude|go, ...) so
+# factory-watch can find it, and starts the watcher when it launches Claude.
 set -u
 # OpenCode binary, found at run time: $FACTORY_OPENCODE, then the path chosen
 # at setup, then opencode on PATH, then the default install location.
@@ -16,7 +21,7 @@ for c in "@OPENCODE@" "$(command -v opencode 2>/dev/null || true)" "$HOME/.openc
   [ -n "$c" ] && [ -x "$c" ] && OC="$c"
 done
 OC="${OC:-opencode}"
-dir="${XDG_RUNTIME_DIR:-/tmp}"
+dir="${FACTORY_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}}"
 ttl="${FACTORY_AGENT_TTL:-600}"
 
 case "${1:-}" in
@@ -44,6 +49,20 @@ sys.exit(0 if d.get("is_error") is False and d.get("result") else 1)' 2>/dev/nul
     status=down
   fi
   printf '%s' "$status" > "$cache"
+fi
+
+engine=go
+[ "$status" = up ] && engine=claude
+if [ -n "${HC_TERMINAL_ID:-}" ] && command -v hc >/dev/null; then
+  hc label "$HC_TERMINAL_ID" factory.engine="$engine" factory.claude="$claude_model" \
+    factory.fallback="$go_model" >/dev/null 2>&1 || true
+  if [ "$engine" = claude ] && [ -z "${FACTORY_NO_WATCH:-}" ]; then
+    if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/software-factory-watch.service" ]; then
+      systemctl --user start --no-block software-factory-watch.service >/dev/null 2>&1 || true
+    else
+      echo "factory-agent: no watcher installed; if Claude hits its limit, use /fallback" >&2
+    fi
+  fi
 fi
 
 if [ "$status" = up ]; then

@@ -1,0 +1,13 @@
+[Unit]
+Description=Software factory watcher (moves factory roles from Claude to OpenCode Go at the usage limit)
+Documentation=file:@HOME@/.local/bin/factory-watch
+
+# Started on demand by factory-agent when a role launches on Claude; exits on
+# its own when no factory terminal has needed it for WATCH_IDLE_EXIT seconds.
+# Intentionally has no [Install] section: it does not start at login.
+[Service]
+Type=simple
+ExecStart=@HOME@/.local/bin/factory-watch run
+Environment=PATH=@HOME@/.local/bin:@HOME@/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=10

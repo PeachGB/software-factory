@@ -1,0 +1,39 @@
+# Claude Code usage-limit texts (from real screens and the Claude Code bundle).
+# LIMIT: must be detected as a limit; OK: must not. \n = new line.
+
+LIMIT	You've hit your weekly limit · resets Dec 17, 2pm (America/Argentina/Buenos_Aires)
+LIMIT	AI.Error.QuotaExceeded: You've hit your weekly limit · resets Dec 17, 2pm (America/Argentina/Buenos_Aires) Resets at 12/17/2026, 2:00:00 PM GMT-3.
+LIMIT	You've hit your limit · resets 3pm (UTC)
+LIMIT	5-hour limit reached · resets 4:30pm (UTC)
+LIMIT	You've hit your monthly spend limit · /usage-credits to raise it.
+LIMIT	You've hit your usage limit
+LIMIT	You've reached your Fable limit for this week. Switch models?
+LIMIT	You're out of usage credits. Switch to another model to keep working.
+LIMIT	Claude AI usage limit reached|1797343200
+LIMIT	Claude AI usage limit reached|2026-12-15T18:00:00Z
+LIMIT	Goal paused · usage limit reached · continues automatically when it resets
+LIMIT	You've hit your channel's monthly spend limit.
+LIMIT	❯ Reply with exactly OK and nothing else.\n  ⎿  You've hit your weekly limit · resets Dec 17, 2pm (America/Argentina/Buenos_Aires)\n❯ /rate-limit-options\n  What do you want to do?\n  ❯ 1. Stop and wait for limit to reset\n    2. Wait here, then continue automatically at Dec 17, 2pm\n    3. Upgrade your plan\n  enter to confirm · esc to cancel
+LIMIT	Usage credits ran out before the response was finished.
+LIMIT	Claude Code: Usage credits ran out before the response was finished.
+LIMIT	You're out of extra usage
+LIMIT	API Error: Your credit balance is too low to access the Anthropic API.
+LIMIT	API Error: Insufficient Balance
+LIMIT	API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}
+LIMIT	Fable 5 requires usage credits
+LIMIT	{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}
+LIMIT	Fast mode requires usage credits
+OK	Your usage limit has reset
+OK	Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.
+# Still limited after Claude's own auto-continue gave up: hand over.
+LIMIT	Automatic continue stopped after repeated usage limit hits (/rate-limit-options to try again)
+OK	Your org has reset its usage limit configuration.
+LIMIT	❯ /rate-limit-options\n  What do you want to do?\n  ❯ 1. Stop and wait for limit to reset\n    2. Wait here, then continue automatically at Dec 17, 2pm\n    3. Upgrade your plan\n  enter to confirm · esc to cancel
+LIMIT	  What do you want to do?\n    1. Stop and wait for limit to reset\n  ❯ 2. Wait here, then continue automatically at Dec 17, 2pm\n    3. Upgrade your plan\n  enter to confirm · esc to cancel
+LIMIT	  What do you want to do?\n  ❯ 1. Stop and wait for limit to reset\n    2. Upgrade your plan\n    3. Wait here, then continue automatically when the limit resets\n  enter to confirm · esc to cancel
+LIMIT	  What do you want to do?\n  ❯ 1. Stop and wait for limit to reset\n    2. Wait here, then continue automatically shortly\n  enter to confirm · esc to cancel
+LIMIT	You've hit your limit\nAutomatic continue stopped after repeated usage limit hits (/rate-limit-options to try again)
+LIMIT	  What do you want to do?\n  ❯ 1. Stop and wait for limit to reset\n    2. Upgrade your plan\n  enter to confirm · esc to cancel
+OK	I will check the rate limit handling in src/limits.rs next.
+OK	Added a test for the usage limit banner component.
+OK	You've hit your weekly limit · resets Dec 17, 2pm\nYour usage limit has reset

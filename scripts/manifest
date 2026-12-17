@@ -25,3 +25,7 @@ agents     agents/claude/factory-lead.md          .claude/agents/factory-lead.md
 agents     agents/opencode/factory-lead.md        .config/opencode/agent/factory-lead.md
 commands   commands/claude/factory.md             .claude/commands/factory.md
 commands   commands/opencode/factory.md           .config/opencode/commands/factory.md
+commands   commands/claude/fallback.md            .claude/commands/fallback.md
+commands   commands/opencode/fallback.md          .config/opencode/commands/fallback.md
+watcher    watch/factory-watch                    .local/bin/factory-watch
+watcher    systemd/software-factory-watch.service .config/systemd/user/software-factory-watch.service

@@ -5,6 +5,7 @@
 source "$(dirname "$0")/lib.sh"
 dry="${DRY:-}"
 changed=0
+watcher_changed=0
 while read -r src dest; do
   if [ -e "$dest" ] && render "$src" | cmp -s - "$dest"; then
     continue
@@ -23,6 +24,7 @@ while read -r src dest; do
   [ -x "$REPO/$src" ] && chmod +x "$dest.tmp-$STAMP"
   mv "$dest.tmp-$STAMP" "$dest"
   echo "installed ${dest/#$HOME/\~}"
+  case "$src" in watch/*|systemd/*) watcher_changed=1 ;; esac
 done < <(entries)
 
 if ! has_component button || button check "$TASKS_MAIN"; then
@@ -35,6 +37,11 @@ else
   if command -v herdr-app >/dev/null; then
     herdr-app check "$(dirname "$TASKS_MAIN")"
   fi
+fi
+if [ "$watcher_changed" = 1 ] && [ -z "$dry" ]; then
+  user_systemctl daemon-reload
+  # a running watcher picks up the new version
+  user_systemctl try-restart software-factory-watch.service
 fi
 [ "$changed" = 0 ] && echo "Everything already up to date."
 exit 0

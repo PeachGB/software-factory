@@ -21,7 +21,7 @@ The task queue considers the task finished as soon as you stop working. So never
 - Only end your turn when every launched agent has finished, its output is integrated, and you have killed and removed its terminal (`hc kill <name>; hc rm <name>`).
 - Exception: if you need a decision from the user, end your turn with the question.
 
-If a Claude-based role reports a usage or rate limit, run `factory-agent --mark-down @CLAUDE_MODEL@`, kill that terminal and relaunch the same role with the same task (it starts on the OpenCode Go fallback). Mention it in the report.
+If a Claude-based role hits its usage limit, the watcher replaces it with `<name>-go` on OpenCode Go and tells you; use the new terminal from then on. If a role is stuck and the watcher hasn't acted, run `factory-watch fallback <name> --yes`. If you were started with a takeover note, adopt the agents it lists. Mention any fallback in the report.
 
 ## Final report
 

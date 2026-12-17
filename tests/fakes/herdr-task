@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Fake herdr-task: `agent list` returns $FAKE_DIR/queue.json; calls are logged."""
+import json
+import os
+import sys
+
+D = os.environ["FAKE_DIR"]
+args = sys.argv[1:]
+with open(os.path.join(D, "calls.log"), "a") as f:
+    f.write(json.dumps(["herdr-task"] + args) + "\n")
+if args[:2] == ["agent", "list"]:
+    p = os.path.join(D, "queue.json")
+    print(open(p).read() if os.path.exists(p) else '{"liveAgents": []}')
+elif args[:2] == ["queue", "status"]:
+    p = os.path.join(D, "queue-status.json")
+    print(open(p).read() if os.path.exists(p) else '{"exists": false}')
+elif args[:2] == ["run", "stop"]:
+    print('{"ok": true}')
+else:
+    print('{"ok": false}')
+    sys.exit(1)

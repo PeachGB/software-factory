@@ -7,6 +7,11 @@ for f in "$REPO"/scripts/*.sh "$REPO"/setup.sh "$REPO"/bin/factory-agent; do
   bash -n "$f" || { echo "syntax error: $f"; fail=1; }
 done
 python3 -I -m py_compile "$REPO/herdr-tasks/factory-button.py" || fail=1
+python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$REPO/watch/factory-watch" || fail=1
+
+# --- factory-watch: detection and every handover case, with fake hc/queue -------
+python3 -I -W error::ResourceWarning "$REPO/tests/test_watch.py" -q 2>&1 | tail -n 3 | grep -q '^OK' \
+  || { echo "FAIL: watcher tests (run: python3 tests/test_watch.py)"; fail=1; }
 
 if [ -f "$TASKS_MAIN" ]; then
   tmp="$(mktemp -d)"
@@ -25,6 +30,17 @@ if [ -f "$TASKS_MAIN" ]; then
   [ "$(grep -c 'const FACTORY_AGENT' "$tmp/main.js")" = 1 ] && grep -q '"sonnet"' "$tmp/main.js" \
     || { echo "FAIL: settings change not applied cleanly"; fail=1; }
   btn check "$tmp/main.js" && { echo "FAIL: check ignores settings"; fail=1; }
+  # a duplicated button (left by an old installer) is detected and repaired
+  btn apply "$tmp/main.js" t5
+  python3 -I - "$tmp/main.js" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+i = s.index("\nconst FACTORY_AGENT = {"); j = s.index("\n};", i) + 3
+open(p, "w").write(s[:j] + s[i:j] + s[j:])
+PY
+  btn check "$tmp/main.js" && { echo "FAIL: duplicate not detected"; fail=1; }
+  btn apply "$tmp/main.js" t6 && btn check "$tmp/main.js" \
+    && [ "$(grep -c 'const FACTORY_AGENT' "$tmp/main.js")" = 1 ] || { echo "FAIL: duplicate not repaired"; fail=1; }
   btn remove "$tmp/main.js" t3 && cmp -s "$tmp/main.js" "$tmp/clean.js" || { echo "FAIL: remove does not restore"; fail=1; }
 else
   echo "skip button test: $TASKS_MAIN not found"
@@ -44,8 +60,11 @@ if [ -n "$leaks" ]; then echo "FAIL: personal paths/user names in the repo:"; ec
 # --- Install into a fake home with a custom team folder ------------------------
 fh="$(mktemp -d)"
 cfg="$fh/config.local"
-printf 'TEAM_DIR="~/work/team rules"\nCOMPONENTS="team templates launcher skill agents commands"\n' > "$cfg"
-if HOME="$fh" CONFIG_LOCAL="$cfg" "$REPO/scripts/install.sh" >/dev/null; then
+printf 'TEAM_DIR="~/work/team rules"\nCOMPONENTS="team templates launcher skill agents commands watcher"\n' > "$cfg"
+if HOME="$fh" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$cfg" "$REPO/scripts/install.sh" >/dev/null; then
+  [ -x "$fh/.local/bin/factory-watch" ] && [ -f "$fh/.config/systemd/user/software-factory-watch.service" ] \
+    || { echo "FAIL: watcher not installed"; fail=1; }
+  grep -q '^AUTO = setting("AUTO", "1", True)' "$fh/.local/bin/factory-watch" || { echo "FAIL: watcher settings not filled in"; fail=1; }
   [ -f "$fh/work/team rules/TEAM.md" ] || { echo "FAIL: team files not in TEAM_DIR"; fail=1; }
   [ -e "$fh/software-factory" ] && { echo "FAIL: default team folder created"; fail=1; }
   grep -q 'Read ~/work/team rules/TEAM.md' "$fh/.config/herdr-core/templates/factory-build.md" \

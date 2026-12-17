@@ -34,10 +34,17 @@ contract in `@TEAM_DIR@/TEAM.md`. Full `hc` manual: `hc --skill`.
 
 @CLAUDE_NAME@ roles start through `~/.local/bin/factory-agent`, which probes Claude first and
 launches OpenCode with the Go fallback model if Claude is unavailable (the probe
-result is cached 10 min). If a Claude role hits a usage/rate limit mid-session
-(visible in `hc read`), run `factory-agent --mark-down @CLAUDE_MODEL@`, kill that terminal,
-and relaunch the same template with the same task: it will start on the fallback.
-`factory-agent --mark-up @CLAUDE_MODEL@` clears it. Tell the user when a fallback was used.
+result is cached 10 min).
+
+If a Claude role hits its usage limit mid-task, the watcher (`factory-watch`) moves
+it to OpenCode Go: it relaunches the role as `<name>-go` with a takeover note and
+tells its parent; a task-queue lead goes back to the queue and is relaunched on Go.
+If you are told a role was replaced, use the new terminal from then on. An agent
+that takes over must adopt the previous one's running agents (named in its note).
+Manual fallback, e.g. when a role is stuck: `factory-watch fallback <name> --dry-run`,
+then `--yes` (`--all` for every Claude role; `--undo` to use Claude again for new
+launches). `factory-watch status` lists factory terminals. Tell the user when a
+fallback was used.
 
 ## Launch
 

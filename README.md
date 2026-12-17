@@ -28,7 +28,8 @@ the Opus roles fall back to OpenCode Go automatically.
 | `bin/factory-agent` | `~/.local/bin/` | Launcher: checks whether Claude is available, otherwise starts OpenCode with the fallback model |
 | `skills/factory/` | `~/.claude/skills/factory/` | Skill that teaches Claude Code and OpenCode how to use the team |
 | `agents/claude/`, `agents/opencode/` | `~/.claude/agents/`, `~/.config/opencode/agent/` | `factory-lead` as a launchable agent (used by the task queue) |
-| `commands/claude/`, `commands/opencode/` | `~/.claude/commands/`, `~/.config/opencode/commands/` | `/factory <goal>` slash command |
+| `commands/claude/`, `commands/opencode/` | `~/.claude/commands/`, `~/.config/opencode/commands/` | `/factory <goal>` and `/fallback` slash commands |
+| `watch/factory-watch`, `systemd/` | `~/.local/bin/`, `~/.config/systemd/user/` | Watcher that moves roles to OpenCode Go when Claude hits its limit mid-task |
 | `herdr-tasks/factory-button.py` | edits `~/.config/herdr-app/mods/tasks/main.js` | Adds the one-click **Factory** button to the Herdr task queue |
 
 `scripts/manifest` is the single list of files and where each one is installed.
@@ -79,7 +80,7 @@ make dry-run   # what install would change
 make install   # install; any file it replaces is backed up as *.bak-<timestamp>
 make pull      # copy files you edited in place back into the repo
 make uninstall # remove installed files that still match the repo
-make test      # self-tests (never touch installed files)
+make test      # self-tests (never touch installed files, terminals or the task queue)
 ```
 
 Requirements: `hc` (herdr-core), Claude Code (`claude`), OpenCode at
@@ -91,6 +92,48 @@ Requirements: `hc` (herdr-core), Claude Code (`claude`), OpenCode at
 - **From the shell:** `hc run --bg --cwd <repo> factory-lead "<goal>"`.
 - **From the Herdr task queue:** open Tasks, pick the project, click **Factory**
   once, then use Start for each task.
+
+## When Claude hits its limit mid-task
+
+`factory-agent` checks Claude before launching a role. The watcher
+(`factory-watch`) covers the case where Claude runs out **during** a task:
+
+- **Starts on demand.** `factory-agent` starts the watcher (a systemd user
+  service) whenever it launches a role on Claude. The watcher stops on its own
+  after `WATCH_IDLE_EXIT` seconds with nothing to watch, and doesn't start at login.
+- **Watches only factory terminals.** `factory-agent` labels them
+  `factory.engine=claude|go`, and the watcher looks at the Claude ones. Your own
+  Claude sessions are never touched.
+- **Detects the limit.** A terminal counts as limited when it's not working and
+  Claude's limit message is at the end of its screen. Known messages:
+  `watch/limit-samples.txt`.
+- **Hands the role over.** It first marks Claude as unavailable, then:
+  - **Role started by the lead or by you:** relaunches it as `<name>-go` with the
+    same template, folder and parent, plus a takeover note (the original task, its
+    last screen, "check `git diff`"). It tells the parent and closes the old terminal.
+  - **Lead that has running agents:** relaunches it the same way. The old lead
+    stays open, so its agents don't die with it, until they finish. If it tries
+    to resume after the reset, it's interrupted.
+  - **Task-queue lead:** the task goes back to the front of the queue and the
+    queue relaunches it on OpenCode Go (in manual mode, when you press Start).
+    The new lead gets the takeover note.
+- **Limits and notices.** It sends a desktop notification and logs to
+  `~/.local/state/software-factory/watch.log`. It hands over at most
+  `WATCH_MAX_HANDOVERS` times per task. With `WATCH_AUTO=0` it only notifies.
+
+**Manual fallback**, for example when a role is stuck: `/fallback` in OpenCode or
+Claude Code, or from a shell:
+
+```sh
+factory-watch status                     # factory terminals: role, engine, limited?
+factory-watch fallback <name> --dry-run  # what it would do
+factory-watch fallback <name> --yes      # do it (--all: every Claude role)
+factory-watch fallback --undo            # new launches use Claude again
+factory-watch log
+```
+
+When Claude itself is out, use `/fallback` from OpenCode: a Claude session can't
+answer until the limit resets.
 
 ## Development workflow
 

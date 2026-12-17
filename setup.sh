@@ -35,6 +35,8 @@ yesno() {
 # Current settings: defaults, then a previous config.local if there is one.
 # shellcheck source=/dev/null
 source "$REPO/config.defaults"
+ALL_COMPONENTS="$COMPONENTS"
+KNOWN_COMPONENTS=""
 if [ -f "$CONFIG_LOCAL" ]; then
   # shellcheck source=/dev/null
   source "$CONFIG_LOCAL"
@@ -84,12 +86,19 @@ declare -A DESC=(
   [launcher]="Claude -> OpenCode Go fallback    -> ~/.local/bin/factory-agent"
   [skill]="'factory' skill (Claude + OpenCode) -> ~/.claude/skills/factory/"
   [agents]="factory-lead agent (Claude + OpenCode)"
-  [commands]="/factory slash command (Claude + OpenCode)"
+  [commands]="/factory and /fallback slash commands (Claude + OpenCode)"
   [button]="Factory button in the Herdr task queue"
+  [watcher]="watcher: moves roles to OpenCode Go when Claude hits its limit mid-task"
 )
 chosen=""
-for c in team templates launcher skill agents commands button; do
+# A previous config.local from before KNOWN_COMPONENTS existed knew these:
+[ -f "$CONFIG_LOCAL" ] && [ -z "$KNOWN_COMPONENTS" ] && KNOWN_COMPONENTS="team templates launcher skill agents commands button"
+for c in team templates launcher skill agents commands button watcher; do
   def=n; [[ " $COMPONENTS " == *" $c "* ]] && def=y
+  # a component added since the last setup: offer it (yes by default)
+  if [ -n "$KNOWN_COMPONENTS" ] && [[ " $KNOWN_COMPONENTS " != *" $c "* ]] && [[ " $ALL_COMPONENTS " == *" $c "* ]]; then
+    def=y; [ -n "$YES" ] || echo "  (new)"
+  fi
   if [ "$c" = button ] && [ -z "$HAS_TASKS" ]; then continue; fi
   if yesno "${DESC[$c]}?" "$def"; then chosen+="$c "; fi
 done
@@ -103,6 +112,13 @@ while :; do
     *) warn "Use an absolute path or one starting with ~/"; [ -n "$YES" ] && exit 1 ;;
   esac
 done
+if [[ " $COMPONENTS " == *" watcher "* ]]; then
+  if yesno "When Claude hits its limit mid-task, move the role to OpenCode Go automatically? (no = only notify; use /fallback)" "$([ "$WATCH_AUTO" = 0 ] && echo n || echo y)"; then
+    WATCH_AUTO=1
+  else
+    WATCH_AUTO=0
+  fi
+fi
 if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then
   warn "The Claude role templates start through factory-agent; adding the launcher too."
   COMPONENTS+=" launcher"
@@ -154,6 +170,7 @@ echo
 new_config="$(cat <<EOF
 # Written by setup.sh on $(date '+%Y-%m-%d %H:%M'). Re-run ./setup.sh to change it.
 COMPONENTS="$COMPONENTS"
+KNOWN_COMPONENTS="$ALL_COMPONENTS"
 TEAM_DIR="$(tilde_path "$TEAM_DIR")"
 OPENCODE="$(tilde_path "$OPENCODE")"
 CLAUDE_MODEL="$CLAUDE_MODEL"; CLAUDE_NAME="$CLAUDE_NAME"
@@ -166,6 +183,8 @@ RELEASE_MODEL="$RELEASE_MODEL"; RELEASE_NAME="$RELEASE_NAME"
 QA_MODEL="$QA_MODEL"; QA_NAME="$QA_NAME"
 PRODUCT_MODEL="$PRODUCT_MODEL"; PRODUCT_NAME="$PRODUCT_NAME"
 DESIGN_MODEL="$DESIGN_MODEL"; DESIGN_NAME="$DESIGN_NAME"
+WATCH_AUTO=$WATCH_AUTO; WATCH_INTERVAL=$WATCH_INTERVAL; WATCH_IDLE_EXIT=$WATCH_IDLE_EXIT
+WATCH_MAX_HANDOVERS=$WATCH_MAX_HANDOVERS; WATCH_NOTIFY=$WATCH_NOTIFY
 EOF
 )"
 tmp_config="$(mktemp)"
@@ -223,4 +242,10 @@ bold "Done. How to use it"
 echo "  - In Claude Code or OpenCode (inside Herdr): /factory <goal>"
 echo "  - From a shell: hc run --bg --cwd <repo> factory-lead \"<goal>\""
 [[ " $COMPONENTS " == *" button "* ]] && echo "  - Herdr task queue: open Tasks, pick a project, click Factory once, then Start"
-echo "  - Force the fallback: factory-agent --mark-down $CLAUDE_MODEL (undo: --mark-up)"
+if [[ " $COMPONENTS " == *" watcher "* ]]; then
+  echo "  - If Claude hits its limit mid-task, the watcher moves the role to OpenCode Go$([ "$WATCH_AUTO" = 0 ] && echo " (notify-only: you confirm with /fallback)")"
+  echo "  - Manually: /fallback in OpenCode or Claude Code, or factory-watch fallback <terminal>"
+  echo "  - Watcher state: factory-watch status  |  log: factory-watch log"
+else
+  echo "  - Force the fallback: factory-agent --mark-down $CLAUDE_MODEL (undo: --mark-up)"
+fi

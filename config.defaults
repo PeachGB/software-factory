@@ -2,8 +2,8 @@
 # which writes your choices to config.local (gitignored). config.local overrides
 # anything here. Values may use $HOME.
 
-# Parts to install (any of: team templates launcher skill agents commands button)
-COMPONENTS="team templates launcher skill agents commands button"
+# Parts to install (any of: team templates launcher skill agents commands button watcher)
+COMPONENTS="team templates launcher skill agents commands button watcher"
 
 # Where the team rules (TEAM.md + role docs) are installed. Every template,
 # role, skill and agent points here.
@@ -28,3 +28,12 @@ RELEASE_MODEL="opencode-go/deepseek-v4.1-flash"; RELEASE_NAME="DeepSeek V4.1 Fla
 QA_MODEL="opencode-go/glm-5.3";                 QA_NAME="GLM-5.3"
 PRODUCT_MODEL="opencode-go/glm-5.3";            PRODUCT_NAME="GLM-5.3"
 DESIGN_MODEL="opencode-go/kimi-k3.1-pro";       DESIGN_NAME="Kimi K3.1 Pro"
+
+# Watcher (factory-watch): moves factory roles from Claude to OpenCode Go when
+# Claude hits its usage limit mid-task. 1 = do it automatically; 0 = only
+# notify (then use /fallback yourself).
+WATCH_AUTO=1
+WATCH_INTERVAL=60         # seconds between checks (it also wakes on terminal changes)
+WATCH_IDLE_EXIT=600       # stop after this many seconds with nothing to watch
+WATCH_MAX_HANDOVERS=2     # per task; after that it notifies instead
+WATCH_NOTIFY=1            # desktop notifications

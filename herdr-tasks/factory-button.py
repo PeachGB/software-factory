@@ -76,8 +76,9 @@ ANY = [
 
 
 def strip_any(src):
+    # every copy, so a duplicate left by an older installer is cleaned up too
     for rx in ANY:
-        src = rx.sub("", src, count=1)
+        src = rx.sub("", src)
     return src
 
 
@@ -88,7 +89,8 @@ def joined(anchor, block, after):
 def check(src):
     # Each block counts as installed wherever it is: other changes to main.js
     # may have moved it away from its anchor.
-    return all(block in src for _anchor, block, _after in PIECES)
+    return (all(src.count(block) == 1 for _anchor, block, _after in PIECES)
+            and src.count("const FACTORY_AGENT = {") == 1)
 
 
 def main():
