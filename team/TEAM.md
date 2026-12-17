@@ -61,4 +61,14 @@ Risks, assumptions and remaining work:
 
 ## Using this team with Herdr
 
-Choose an installed interactive coding agent and start it in the project directory through Herdr, supplying a task such as: “Read @TEAM_DIR@/TEAM.md. Act as the quality engineer for [specific scope]. Follow the operating contract and report using the handoff template.” Repeat for the roles the work needs. Herdr’s `hc run --bg` can start agents in persistent terminals; `hc ls`, `hc read`, `hc send` and `hc wait` coordinate them. Consult `hc --help` and `hc --skill` for the installed version's exact options. Agents still depend on their own capabilities and permissions; this document does not grant access or make them autonomous.
+Each role is an `hc` template named `factory-<role>` (lead, product, architect, design, build, qa, security, release, review). Each template sets the role's model and points the agent at this file. There are three ways to start work:
+
+- `/factory <goal>` in Claude Code or OpenCode launches `factory-lead`, which delegates to the other roles.
+- `hc run --bg --name <name> --cwd <repo> factory-<role> "<task>"` starts one role directly.
+- In the Herdr task queue, the **Factory** button runs each task through `factory-lead`.
+
+`hc ls`, `hc read`, `hc send` and `hc wait` coordinate the agents; see `hc --help` and `hc --skill`.
+
+The reasoning roles run on Claude. If Claude is unavailable when a role starts, it starts on OpenCode Go instead. If Claude hits its usage limit mid-task, `factory-watch` hands the role over to OpenCode Go with a takeover note. An agent that takes over checks the repository state first and adopts any agents the previous one left running. `/fallback` (or `factory-watch fallback <name>`) does the same by hand.
+
+Agents still depend on their own capabilities and permissions; this document does not grant access or make them autonomous.

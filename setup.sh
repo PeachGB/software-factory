@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 # Interactive setup: checks requirements, asks what to install and which models
 # to use, saves the answers to config.local, shows the plan, then installs.
-#   ./setup.sh          ask everything (Enter accepts the [default])
-#   ./setup.sh --yes    accept every default without asking
+# On an existing installation it updates in place: install locations are kept
+# (not asked again) and your previous answers are the defaults.
+#   ./setup.sh               ask (Enter accepts the [default])
+#   ./setup.sh --yes         accept every default without asking
+#   ./setup.sh --reconfigure also ask for install locations on an existing install
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_LOCAL="${CONFIG_LOCAL:-$REPO/config.local}"
 YES=""
-[ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ] && YES=1
+RECONFIGURE=""
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes) YES=1 ;;
+    --reconfigure) RECONFIGURE=1 ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
+  esac
+done
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
@@ -45,12 +56,31 @@ fi
 expand_home() { case "$1" in "~") echo "$HOME" ;; "~/"*) echo "$HOME/${1#\~/}" ;; *) echo "$1" ;; esac; }
 tilde_path() { case "$1" in "$HOME") echo "~" ;; "$HOME/"*) echo "~/${1#"$HOME"/}" ;; *) echo "$1" ;; esac; }
 TEAM_DIR="$(expand_home "${TEAM_DIR%/}")"
+
+# Existing installation? Then keep its locations. Without a config.local (an
+# install made before setup.sh existed), read the team folder from an installed
+# template ("Read <folder>/TEAM.md ...").
+INSTALLED=""
+installed_template="$HOME/.config/herdr-core/templates/factory-lead.md"
+if [ -f "$CONFIG_LOCAL" ]; then
+  INSTALLED="config.local"
+elif [ -f "$installed_template" ]; then
+  INSTALLED="installed files"
+  found="$(sed -n 's/^Read \(.*\)\/TEAM\.md for the operating contract.*/\1/p' "$installed_template" | head -n 1)"
+  [ -n "$found" ] && TEAM_DIR="$(expand_home "$found")"
+elif [ -f "$TEAM_DIR/TEAM.md" ]; then
+  INSTALLED="installed files"
+fi
 OLD_TEAM_DIR="$TEAM_DIR"
 OPENCODE="$(expand_home "$OPENCODE")"
 
 bold "Software factory setup"
 echo "  Installs the factory-* agent team for Herdr, Claude Code and OpenCode."
 echo "  Nothing is written until you confirm at the end."
+if [ -n "$INSTALLED" ]; then
+  echo "  Existing installation found ($INSTALLED): updating it in place, with your"
+  echo "  current settings as defaults. Install locations are kept (--reconfigure to change them)."
+fi
 echo
 
 # --- 1. Requirements ---------------------------------------------------------
@@ -104,14 +134,16 @@ for c in team templates launcher skill agents commands button watcher; do
 done
 COMPONENTS="${chosen% }"
 [ -n "$YES" ] && echo "  $COMPONENTS"
-while :; do
+if [ -n "$INSTALLED" ] && [ -z "$RECONFIGURE" ]; then
+  echo "  Team rules folder: $(tilde_path "$TEAM_DIR") (kept)"
+else while :; do
   ask answer "Folder for the team rules (templates and agents point here)" "$(tilde_path "$TEAM_DIR")"
   answer="$(expand_home "${answer%/}")"
   case "$answer" in
     /*) TEAM_DIR="$answer"; break ;;
     *) warn "Use an absolute path or one starting with ~/"; [ -n "$YES" ] && exit 1 ;;
   esac
-done
+done; fi
 if [[ " $COMPONENTS " == *" watcher "* ]]; then
   if yesno "When Claude hits its limit mid-task, move the role to OpenCode Go automatically? (no = only notify; use /fallback)" "$([ "$WATCH_AUTO" = 0 ] && echo n || echo y)"; then
     WATCH_AUTO=1

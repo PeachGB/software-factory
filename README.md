@@ -3,7 +3,9 @@
 A team of coding agents run through [Herdr](https://herdr.dev) / herdr-core (`hc`).
 Reasoning-heavy roles run on Claude Opus. Execution roles run on cheaper
 [OpenCode Go](https://opencode.ai/docs/go) models. If Claude is unavailable,
-the Opus roles fall back to OpenCode Go automatically.
+the Opus roles start on OpenCode Go instead. If Claude runs out **in the middle of
+a task**, a watcher moves the affected role to OpenCode Go
+(see [When Claude hits its limit mid-task](#when-claude-hits-its-limit-mid-task)).
 
 ## Roles and models
 
@@ -31,18 +33,24 @@ the Opus roles fall back to OpenCode Go automatically.
 | `commands/claude/`, `commands/opencode/` | `~/.claude/commands/`, `~/.config/opencode/commands/` | `/factory <goal>` and `/fallback` slash commands |
 | `watch/factory-watch`, `systemd/` | `~/.local/bin/`, `~/.config/systemd/user/` | Watcher that moves roles to OpenCode Go when Claude hits its limit mid-task |
 | `herdr-tasks/factory-button.py` | edits `~/.config/herdr-app/mods/tasks/main.js` | Adds the one-click **Factory** button to the Herdr task queue |
+| `config.defaults` | (read by the scripts) | Recommended settings; your choices go to `config.local` (gitignored) |
+| `scripts/` | – | `install`, `check`, `pull`, `uninstall`, `test`, and `manifest` |
+| `tests/` | – | Watcher tests with fake `hc` / `herdr-task` / `factory-agent` |
 
 `scripts/manifest` is the single list of files and where each one is installed.
 Each file belongs to a component (`team`, `templates`, `launcher`, `skill`,
-`agents`, `commands`); the task queue button is the `button` component. Inside
-the repo, the home directory is written as `@HOME@`.
+`agents`, `commands`, `watcher`); the task queue button is the `button`
+component. Inside the repo, the home directory is written as `@HOME@`.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/PeachGB/software-factory.git && cd software-factory
+git clone https://github.com/PeachGB/software-factory.git
+cd software-factory
 ./setup.sh          # or: make setup
 ```
+
+Run it from the repo folder (or `make -C <repo folder> setup` from anywhere).
 
 `setup.sh` does the following:
 1. Checks the requirements: `hc`, `claude`, `opencode`, a connected OpenCode Go account, and the Herdr tasks mod.
@@ -51,14 +59,36 @@ git clone https://github.com/PeachGB/software-factory.git && cd software-factory
 4. Saves your answers to `config.local` (gitignored).
 5. Shows exactly which files it will write, then installs only after you confirm. Any file it replaces is backed up first.
 
-`./setup.sh --yes` accepts every default without asking. Run `./setup.sh` again at any time to change your answers.
+`./setup.sh --yes` accepts every default without asking.
+
+### Updating
+
+Pull the repo and run `./setup.sh` again. On an existing installation it:
+- **keeps your install locations without asking** (for example the team folder).
+  It reads them from `config.local`, or from the installed templates if you
+  installed before `setup.sh` existed. Use `./setup.sh --reconfigure` to change them;
+- uses your previous answers (parts and models) as the defaults;
+- offers components added since your last setup (for example the watcher), with
+  "yes" as the default;
+- only replaces files that changed, backing each one up as `*.bak-<timestamp>`;
+- reloads systemd and restarts the watcher if it's running.
+
+It's safe while factory agents are running: they keep the version they started
+with, and only roles launched afterwards use the new files.
 
 ## Settings
 
-`config.defaults` holds the recommended settings: which parts to install, the
-team folder (`TEAM_DIR`), the OpenCode path, and the model for each role. `config.local` overrides them. Files
-in the repo use `@NAME@` placeholders (for example `@BUILD_MODEL@`), which are
-filled in from these settings on install.
+`config.defaults` holds the recommended settings:
+- which parts to install;
+- the team folder (`TEAM_DIR`);
+- the OpenCode path;
+- the model for each role;
+- the watcher's settings (`WATCH_AUTO`, `WATCH_INTERVAL`, `WATCH_IDLE_EXIT`,
+  `WATCH_MAX_HANDOVERS`, `WATCH_NOTIFY`).
+
+`config.local`, written by `setup.sh`, overrides them. You can also edit it by
+hand and run `make install`. Files in the repo use `@NAME@` placeholders (for
+example `@BUILD_MODEL@`), which are filled in from these settings on install.
 
 ### Portability
 
@@ -79,12 +109,16 @@ make diff      # the same, with full diffs
 make dry-run   # what install would change
 make install   # install; any file it replaces is backed up as *.bak-<timestamp>
 make pull      # copy files you edited in place back into the repo
-make uninstall # remove installed files that still match the repo
+make uninstall # stop the watcher; remove installed files that still match the repo
 make test      # self-tests (never touch installed files, terminals or the task queue)
 ```
 
-Requirements: `hc` (herdr-core), Claude Code (`claude`), OpenCode at
-`~/.opencode/bin/opencode` with OpenCode Go connected, python3.
+Requirements:
+- `hc` (herdr-core);
+- Claude Code (`claude`);
+- OpenCode with OpenCode Go connected;
+- python3;
+- for the watcher: systemd (user services). `notify-send` is optional, for notifications.
 
 ### Ways to use the team
 - **From an agent:** in Claude Code or OpenCode, run `/factory <goal>`, or ask
@@ -147,6 +181,19 @@ answer until the limit resets.
 
 To add a file, add a line to `scripts/manifest`. To make a new value configurable, add it to
 `config.defaults` and to `VARS` in `scripts/lib.sh`, and ask for it in `setup.sh`.
+To add a component, also add it to the component loop in `setup.sh`.
 
-To quickly mark Claude as unavailable and force the fallback:
-`factory-agent --mark-down opus` (undo with `--mark-up`).
+`make test` runs everything:
+- shell syntax checks;
+- the task-queue button script on a copy of `main.js`;
+- the privacy check (no user paths in the repo);
+- an install into a fake home;
+- the watcher tests (`python3 tests/test_watch.py`).
+
+The watcher tests drive `factory-watch` against fake `hc`, `herdr-task` and
+`factory-agent` (`tests/fakes/`), so they never touch real terminals, the queue
+or the Claude status. New Claude limit messages go in `watch/limit-samples.txt`.
+
+To make new launches use OpenCode Go without touching running agents:
+`factory-agent --mark-down opus` (undo with `factory-watch fallback --undo` or
+`factory-agent --mark-up opus`).
