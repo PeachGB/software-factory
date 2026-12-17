@@ -8,7 +8,7 @@
 # factory-agent --mark-up <claude-model>     forget the cached status
 # FACTORY_FORCE_GO=1                         always use the fallback
 set -u
-OC=@HOME@/.opencode/bin/opencode
+OC=@OPENCODE@
 dir="${XDG_RUNTIME_DIR:-/tmp}"
 ttl="${FACTORY_AGENT_TTL:-600}"
 

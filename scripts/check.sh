@@ -13,9 +13,11 @@ while read -r src dest; do
     echo "ok        ${dest/#$HOME/\~}"
   fi
 done < <(entries)
-if python3 -I "$REPO/herdr-tasks/factory-button.py" check "$TASKS_MAIN"; then
+if ! has_component button; then
+  :
+elif button check "$TASKS_MAIN"; then
   echo "ok        tasks mod Factory button"
 else
-  echo "missing   tasks mod Factory button"; status=1
+  echo "differs   tasks mod Factory button (missing or other settings)"; status=1
 fi
 exit $status

@@ -10,6 +10,6 @@ while read -r src dest; do
     echo "kept (locally modified, use FORCE=1) ${dest/#$HOME/\~}"
   fi
 done < <(entries)
-if python3 -I "$REPO/herdr-tasks/factory-button.py" check "$TASKS_MAIN"; then
-  python3 -I "$REPO/herdr-tasks/factory-button.py" remove "$TASKS_MAIN" "$STAMP"
+if has_component button && [ -f "$TASKS_MAIN" ] && grep -q "const FACTORY_AGENT" "$TASKS_MAIN"; then
+  button remove "$TASKS_MAIN" "$STAMP"
 fi

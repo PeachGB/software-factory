@@ -25,12 +25,12 @@ while read -r src dest; do
   echo "installed ${dest/#$HOME/\~}"
 done < <(entries)
 
-if python3 -I "$REPO/herdr-tasks/factory-button.py" check "$TASKS_MAIN"; then
+if ! has_component button || button check "$TASKS_MAIN"; then
   :
 elif [ -n "$dry" ]; then
   echo "would add the Factory button to ${TASKS_MAIN/#$HOME/\~}"; changed=1
 else
-  python3 -I "$REPO/herdr-tasks/factory-button.py" apply "$TASKS_MAIN" "$STAMP"
+  button apply "$TASKS_MAIN" "$STAMP"
   changed=1
   if command -v herdr-app >/dev/null; then
     herdr-app check "$(dirname "$TASKS_MAIN")"

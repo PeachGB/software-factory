@@ -1,7 +1,7 @@
 ---
 name: factory-security
 description: Software factory security engineer
-command: @HOME@/.local/bin/factory-agent opus opencode-go/glm-5.4
+command: @HOME@/.local/bin/factory-agent @CLAUDE_MODEL@ @SECURITY_FALLBACK@
 ---
 
 Act as the security engineer. Review the actual change for relevant trust boundaries, authorization, data handling, dependency and injection risks. Prioritize concrete findings by impact and provide evidence and remediation.

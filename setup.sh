@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Interactive setup: checks requirements, asks what to install and which models
+# to use, saves the answers to config.local, shows the plan, then installs.
+#   ./setup.sh          ask everything (Enter accepts the [default])
+#   ./setup.sh --yes    accept every default without asking
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_LOCAL="${CONFIG_LOCAL:-$REPO/config.local}"
+YES=""
+[ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ] && YES=1
+
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; }
+
+# ask <var> <question> <default>
+ask() {
+  local reply=""
+  if [ -z "$YES" ]; then
+    read -r -p "  $2 [$3]: " reply || true
+  fi
+  printf -v "$1" '%s' "${reply:-$3}"
+}
+# yesno <question> <default y|n>  -> exit status
+yesno() {
+  local reply=""
+  if [ -z "$YES" ]; then
+    read -r -p "  $1 [$([ "$2" = y ] && echo Y/n || echo y/N)]: " reply || true
+  fi
+  reply="${reply:-$2}"
+  [[ "$reply" =~ ^[YySs] ]]
+}
+
+# Current settings: defaults, then a previous config.local if there is one.
+# shellcheck source=/dev/null
+source "$REPO/config.defaults"
+if [ -f "$CONFIG_LOCAL" ]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_LOCAL"
+fi
+
+bold "Software factory setup"
+echo "  Installs the factory-* agent team for Herdr, Claude Code and OpenCode."
+echo "  Nothing is written until you confirm at the end."
+echo
+
+# --- 1. Requirements ---------------------------------------------------------
+bold "1. Checking requirements"
+missing=0
+for c in hc claude python3; do
+  if command -v "$c" >/dev/null; then ok "$c ($(command -v "$c"))"; else bad "$c not found"; missing=1; fi
+done
+[ -x "$OPENCODE" ] || OPENCODE="$(command -v opencode || echo "$OPENCODE")"
+if [ -x "$OPENCODE" ]; then ok "opencode ($OPENCODE)"; else bad "opencode not found"; missing=1; fi
+
+GO_MODELS=""
+if [ -x "$OPENCODE" ]; then
+  GO_MODELS="$("$OPENCODE" models 2>/dev/null | grep '^opencode-go/' || true)"
+  if [ -n "$GO_MODELS" ]; then ok "OpenCode Go connected ($(wc -l <<<"$GO_MODELS") models)"
+  else warn "OpenCode Go models not found: run opencode, then /connect and sign in to OpenCode"; fi
+fi
+TASKS_MAIN="${TASKS_MAIN:-$HOME/.config/herdr-app/mods/tasks/main.js}"
+if [ -f "$TASKS_MAIN" ]; then ok "Herdr tasks mod found"; HAS_TASKS=1
+else warn "Herdr tasks mod not found: the task queue button will be skipped"; HAS_TASKS=""; fi
+if [ "$missing" = 1 ]; then
+  echo
+  warn "Some requirements are missing. The files can still be installed, but the agents won't run until they're installed."
+  yesno "Continue anyway?" n || exit 1
+fi
+echo
+
+# --- 2. Components -----------------------------------------------------------
+bold "2. What to install"
+declare -A DESC=(
+  [team]="team rules (TEAM.md + role docs)  -> ~/software-factory/"
+  [templates]="hc role templates (factory-*)     -> ~/.config/herdr-core/templates/"
+  [launcher]="Claude -> OpenCode Go fallback    -> ~/.local/bin/factory-agent"
+  [skill]="'factory' skill (Claude + OpenCode) -> ~/.claude/skills/factory/"
+  [agents]="factory-lead agent (Claude + OpenCode)"
+  [commands]="/factory slash command (Claude + OpenCode)"
+  [button]="Factory button in the Herdr task queue"
+)
+chosen=""
+for c in team templates launcher skill agents commands button; do
+  def=n; [[ " $COMPONENTS " == *" $c "* ]] && def=y
+  if [ "$c" = button ] && [ -z "$HAS_TASKS" ]; then continue; fi
+  if yesno "${DESC[$c]}?" "$def"; then chosen+="$c "; fi
+done
+COMPONENTS="${chosen% }"
+[ -n "$YES" ] && echo "  $COMPONENTS"
+if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then
+  warn "The Claude role templates start through factory-agent; adding the launcher too."
+  COMPONENTS+=" launcher"
+fi
+echo
+
+# --- 3. Models ---------------------------------------------------------------
+bold "3. Models"
+printf '  %-10s %-34s %s\n' "Role" "Model" "Fallback if Claude is unavailable"
+printf '  %-10s %-34s %s\n' lead "claude/$CLAUDE_MODEL" "$LEAD_FALLBACK" \
+  architect "claude/$CLAUDE_MODEL" "$ARCHITECT_FALLBACK" review "claude/$CLAUDE_MODEL" "$REVIEW_FALLBACK" \
+  security "claude/$CLAUDE_MODEL" "$SECURITY_FALLBACK" build "$BUILD_MODEL" - release "$RELEASE_MODEL" - \
+  qa "$QA_MODEL" - product "$PRODUCT_MODEL" - design "$DESIGN_MODEL" -
+
+# pick_model <VAR> <label>: ask for a model id, keep the display name if unchanged
+pick_model() {
+  local var=$1 label=$2 old="${!1}" new name_var="${1/_MODEL/_NAME}"
+  [ "$name_var" = "$var" ] && name_var="${var}_NAME"
+  ask new "$label" "$old"
+  if [ "$new" != "$old" ]; then
+    if [ -n "$GO_MODELS" ] && [[ "$new" == opencode-go/* ]] && ! grep -qx "$new" <<<"$GO_MODELS"; then
+      warn "$new is not in your OpenCode Go model list (opencode models). Keeping it anyway."
+    fi
+    printf -v "$var" '%s' "$new"
+    printf -v "$name_var" '%s' "${new#opencode-go/}"
+  fi
+}
+if ! yesno "Use these models?" y; then
+  echo "  Enter a model id, or press Enter to keep the current one."
+  echo "  OpenCode Go ids look like opencode-go/<model> (list them with: opencode models)."
+  old_claude="$CLAUDE_MODEL"
+  ask CLAUDE_MODEL "Claude model for lead/architect/review/security (opus, sonnet, ...)" "$CLAUDE_MODEL"
+  if [ "$CLAUDE_MODEL" != "$old_claude" ]; then
+    CLAUDE_NAME="$(tr '[:lower:]' '[:upper:]' <<<"${CLAUDE_MODEL:0:1}")${CLAUDE_MODEL:1}"
+  fi
+  pick_model LEAD_FALLBACK "Fallback for lead"
+  pick_model ARCHITECT_FALLBACK "Fallback for architect"
+  pick_model REVIEW_FALLBACK "Fallback for review"
+  pick_model SECURITY_FALLBACK "Fallback for security"
+  pick_model BUILD_MODEL "Model for build"
+  pick_model RELEASE_MODEL "Model for release"
+  pick_model QA_MODEL "Model for qa"
+  pick_model PRODUCT_MODEL "Model for product"
+  pick_model DESIGN_MODEL "Model for design"
+fi
+echo
+
+# --- 4. Save + plan ----------------------------------------------------------
+new_config="$(cat <<EOF
+# Written by setup.sh on $(date '+%Y-%m-%d %H:%M'). Re-run ./setup.sh to change it.
+COMPONENTS="$COMPONENTS"
+OPENCODE="$OPENCODE"
+CLAUDE_MODEL="$CLAUDE_MODEL"; CLAUDE_NAME="$CLAUDE_NAME"
+LEAD_FALLBACK="$LEAD_FALLBACK"; LEAD_FALLBACK_NAME="$LEAD_FALLBACK_NAME"
+REVIEW_FALLBACK="$REVIEW_FALLBACK"; REVIEW_FALLBACK_NAME="$REVIEW_FALLBACK_NAME"
+ARCHITECT_FALLBACK="$ARCHITECT_FALLBACK"; ARCHITECT_FALLBACK_NAME="$ARCHITECT_FALLBACK_NAME"
+SECURITY_FALLBACK="$SECURITY_FALLBACK"; SECURITY_FALLBACK_NAME="$SECURITY_FALLBACK_NAME"
+BUILD_MODEL="$BUILD_MODEL"; BUILD_NAME="$BUILD_NAME"
+RELEASE_MODEL="$RELEASE_MODEL"; RELEASE_NAME="$RELEASE_NAME"
+QA_MODEL="$QA_MODEL"; QA_NAME="$QA_NAME"
+PRODUCT_MODEL="$PRODUCT_MODEL"; PRODUCT_NAME="$PRODUCT_NAME"
+DESIGN_MODEL="$DESIGN_MODEL"; DESIGN_NAME="$DESIGN_NAME"
+EOF
+)"
+tmp_config="$(mktemp)"
+trap 'rm -f "$tmp_config"' EXIT
+printf '%s\n' "$new_config" > "$tmp_config"
+
+bold "4. Plan"
+plan="$(CONFIG_LOCAL="$tmp_config" TASKS_MAIN="$TASKS_MAIN" DRY=1 "$REPO/scripts/install.sh")"
+if grep -q "Everything already up to date" <<<"$plan"; then
+  ok "Everything is already installed with these settings."
+else
+  sed 's/^/  /' <<<"$plan"
+  echo "  (Any file that gets replaced is backed up first as <file>.bak-<timestamp>.)"
+fi
+echo
+if ! yesno "Save these settings to config.local and install?" y; then
+  echo "  Nothing was changed."; exit 0
+fi
+
+# --- 5. Install --------------------------------------------------------------
+[ -f "$CONFIG_LOCAL" ] && cp -p "$CONFIG_LOCAL" "$CONFIG_LOCAL.bak-$(date +%Y%m%d-%H%M%S)"
+cp "$tmp_config" "$CONFIG_LOCAL"
+ok "saved ${CONFIG_LOCAL/#$HOME/\~}"
+CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/install.sh" | sed 's/^/  /'
+echo
+bold "5. Verifying"
+if CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/check.sh" >/dev/null; then
+  ok "Installed files match the repo and your settings."
+else
+  bad "Some files don't match; run: make diff"; exit 1
+fi
+echo
+bold "Done. How to use it"
+echo "  - In Claude Code or OpenCode (inside Herdr): /factory <goal>"
+echo "  - From a shell: hc run --bg --cwd <repo> factory-lead \"<goal>\""
+[[ " $COMPONENTS " == *" button "* ]] && echo "  - Herdr task queue: open Tasks, pick a project, click Factory once, then Start"
+echo "  - Force the fallback: factory-agent --mark-down $CLAUDE_MODEL (undo: --mark-up)"

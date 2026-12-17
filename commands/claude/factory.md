@@ -1,5 +1,5 @@
 ---
-description: Launch the software factory lead (Opus) on a goal via hc
+description: Launch the software factory lead (@CLAUDE_NAME@) on a goal via hc
 argument-hint: <goal>
 ---
 

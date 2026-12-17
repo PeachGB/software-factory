@@ -1,0 +1,26 @@
+# Default settings. Don't edit this file for your machine: run ./setup.sh,
+# which writes your choices to config.local (gitignored). config.local overrides
+# anything here. Values may use $HOME.
+
+# Parts to install (any of: team templates launcher skill agents commands button)
+COMPONENTS="team templates launcher skill agents commands button"
+
+# OpenCode binary used for the OpenCode Go roles and the fallback
+OPENCODE="$HOME/.opencode/bin/opencode"
+
+# Claude model for the reasoning roles (lead, architect, review, security)
+CLAUDE_MODEL="opus"
+CLAUDE_NAME="Opus"
+
+# OpenCode Go fallback models for the Claude roles when Claude is unavailable
+LEAD_FALLBACK="opencode-go/kimi-k3.1-pro";      LEAD_FALLBACK_NAME="Kimi K3.1 Pro"
+REVIEW_FALLBACK="opencode-go/kimi-k3.1-pro";    REVIEW_FALLBACK_NAME="Kimi K3.1 Pro"
+ARCHITECT_FALLBACK="opencode-go/glm-5.4";       ARCHITECT_FALLBACK_NAME="GLM-5.4"
+SECURITY_FALLBACK="opencode-go/glm-5.4";        SECURITY_FALLBACK_NAME="GLM-5.4"
+
+# OpenCode Go models for the execution roles
+BUILD_MODEL="opencode-go/deepseek-v4.1-flash";  BUILD_NAME="DeepSeek V4.1 Flash"
+RELEASE_MODEL="opencode-go/deepseek-v4.1-flash"; RELEASE_NAME="DeepSeek V4.1 Flash"
+QA_MODEL="opencode-go/glm-5.3";                 QA_NAME="GLM-5.3"
+PRODUCT_MODEL="opencode-go/glm-5.3";            PRODUCT_NAME="GLM-5.3"
+DESIGN_MODEL="opencode-go/kimi-k3.1-pro";       DESIGN_NAME="Kimi K3.1 Pro"

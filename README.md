@@ -32,12 +32,37 @@ the Opus roles fall back to OpenCode Go automatically.
 | `herdr-tasks/factory-button.py` | edits `~/.config/herdr-app/mods/tasks/main.js` | Adds the one-click **Factory** button to the Herdr task queue |
 
 `scripts/manifest` is the single list of files and where each one is installed.
-Inside the repo, the home directory is written as `@HOME@`; it is replaced with
-`$HOME` on install.
+Each file belongs to a component (`team`, `templates`, `launcher`, `skill`,
+`agents`, `commands`); the task queue button is the `button` component. Inside
+the repo, the home directory is written as `@HOME@`.
+
+## Quick start
+
+```sh
+git clone <this repo> && cd software-factory
+./setup.sh          # or: make setup
+```
+
+`setup.sh` does the following:
+1. Checks the requirements: `hc`, `claude`, `opencode`, a connected OpenCode Go account, and the Herdr tasks mod.
+2. Asks which parts to install.
+3. Asks whether to keep the recommended models or choose your own for each role.
+4. Saves your answers to `config.local` (gitignored).
+5. Shows exactly which files it will write, then installs only after you confirm. Any file it replaces is backed up first.
+
+`./setup.sh --yes` accepts every default without asking. Run `./setup.sh` again at any time to change your answers.
+
+## Settings
+
+`config.defaults` holds the recommended settings: which parts to install, the
+OpenCode path, and the model for each role. `config.local` overrides them. Files
+in the repo use `@NAME@` placeholders (for example `@BUILD_MODEL@`), which are
+filled in from these settings on install.
 
 ## Usage
 
 ```sh
+make setup     # interactive setup (same as ./setup.sh)
 make check     # compare the repo with what's installed (read-only)
 make diff      # the same, with full diffs
 make dry-run   # what install would change
@@ -65,7 +90,8 @@ Requirements: `hc` (herdr-core), Claude Code (`claude`), OpenCode at
 4. If you edited an installed file directly instead, run `make pull` to copy
    it back into the repo, then `git diff`.
 
-To add a file, add a line to `scripts/manifest`.
+To add a file, add a line to `scripts/manifest`. To make a new value configurable, add it to
+`config.defaults` and to `VARS` in `scripts/lib.sh`, and ask for it in `setup.sh`.
 
 To quickly mark Claude as unavailable and force the fallback:
 `factory-agent --mark-down opus` (undo with `--mark-up`).

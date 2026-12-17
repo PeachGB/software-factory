@@ -13,31 +13,31 @@ contract in `@HOME@/software-factory/TEAM.md`. Full `hc` manual: `hc --skill`.
 
 | Template | Model | Use for |
 |---|---|---|
-| `factory-lead` | Opus (Claude Code), fallback Kimi K3.1 Pro | Orchestrating a whole goal: splits work, delegates to the others, integrates |
-| `factory-architect` | Opus, fallback GLM-5.4 | Design decisions, interfaces, migration plans, tradeoffs |
-| `factory-review` | Opus, fallback Kimi K3.1 Pro | Independent review of a real diff |
-| `factory-security` | Opus, fallback GLM-5.4 | Security review of a change |
-| `factory-build` | DeepSeek V4.1 Flash (OpenCode Go) | Implementing a well-scoped change |
-| `factory-release` | DeepSeek V4.1 Flash | Config, deployment, rollback plans |
-| `factory-qa` | GLM-5.3 (OpenCode Go) | Exercising acceptance criteria, regressions |
-| `factory-product` | GLM-5.3 | Briefs and acceptance criteria |
-| `factory-design` | Kimi K3.1 Pro (OpenCode Go) | UX flows, states, copy, accessibility |
+| `factory-lead` | @CLAUDE_NAME@ (Claude Code), fallback @LEAD_FALLBACK_NAME@ | Orchestrating a whole goal: splits work, delegates to the others, integrates |
+| `factory-architect` | @CLAUDE_NAME@, fallback @ARCHITECT_FALLBACK_NAME@ | Design decisions, interfaces, migration plans, tradeoffs |
+| `factory-review` | @CLAUDE_NAME@, fallback @REVIEW_FALLBACK_NAME@ | Independent review of a real diff |
+| `factory-security` | @CLAUDE_NAME@, fallback @SECURITY_FALLBACK_NAME@ | Security review of a change |
+| `factory-build` | @BUILD_NAME@ (OpenCode Go) | Implementing a well-scoped change |
+| `factory-release` | @RELEASE_NAME@ | Config, deployment, rollback plans |
+| `factory-qa` | @QA_NAME@ (OpenCode Go) | Exercising acceptance criteria, regressions |
+| `factory-product` | @PRODUCT_NAME@ | Briefs and acceptance criteria |
+| `factory-design` | @DESIGN_NAME@ (OpenCode Go) | UX flows, states, copy, accessibility |
 
 - Cheap-model roles (build, release, qa, product, design) need precise tasks: exact
   scope, relevant paths, acceptance criteria, checks to run.
-- Send material output of cheap-model roles through `factory-review` (Opus).
+- Send material output of cheap-model roles through `factory-review` (@CLAUDE_NAME@).
   Never let a role review its own work.
 - For a large goal, prefer one `factory-lead`. For a small task, launch single roles
-  yourself (e.g. build, then review) to save Opus usage.
+  yourself (e.g. build, then review) to save @CLAUDE_NAME@ usage.
 
 ## Claude fallback
 
-Opus roles start through `~/.local/bin/factory-agent`, which probes Claude first and
+@CLAUDE_NAME@ roles start through `~/.local/bin/factory-agent`, which probes Claude first and
 launches OpenCode with the Go fallback model if Claude is unavailable (the probe
 result is cached 10 min). If a Claude role hits a usage/rate limit mid-session
-(visible in `hc read`), run `factory-agent --mark-down opus`, kill that terminal,
+(visible in `hc read`), run `factory-agent --mark-down @CLAUDE_MODEL@`, kill that terminal,
 and relaunch the same template with the same task: it will start on the fallback.
-`factory-agent --mark-up opus` clears it. Tell the user when a fallback was used.
+`factory-agent --mark-up @CLAUDE_MODEL@` clears it. Tell the user when a fallback was used.
 
 ## Launch
 

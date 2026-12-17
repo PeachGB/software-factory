@@ -1,5 +1,5 @@
 ---
-description: Launch the software factory lead (Opus) on a goal via hc
+description: Launch the software factory lead (@CLAUDE_NAME@) on a goal via hc
 ---
 
 The user explicitly chose to delegate. Always launch `factory-lead`, however small or trivial the goal looks; never do the goal yourself and never skip delegation to save cost.
