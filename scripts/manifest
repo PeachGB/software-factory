@@ -1,0 +1,27 @@
+# repo path                          -> install path (relative to $HOME)
+# One file per line. @HOME@ inside files is replaced with $HOME on install.
+team/TEAM.md                           software-factory/TEAM.md
+team/orchestrator.md                   software-factory/orchestrator.md
+team/product-strategist.md             software-factory/product-strategist.md
+team/software-architect.md             software-factory/software-architect.md
+team/ux-designer.md                    software-factory/ux-designer.md
+team/implementation-engineer.md        software-factory/implementation-engineer.md
+team/quality-engineer.md               software-factory/quality-engineer.md
+team/security-engineer.md              software-factory/security-engineer.md
+team/release-reliability-engineer.md   software-factory/release-reliability-engineer.md
+team/independent-reviewer.md           software-factory/independent-reviewer.md
+templates/factory-lead.md              .config/herdr-core/templates/factory-lead.md
+templates/factory-product.md           .config/herdr-core/templates/factory-product.md
+templates/factory-architect.md         .config/herdr-core/templates/factory-architect.md
+templates/factory-design.md            .config/herdr-core/templates/factory-design.md
+templates/factory-build.md             .config/herdr-core/templates/factory-build.md
+templates/factory-qa.md                .config/herdr-core/templates/factory-qa.md
+templates/factory-security.md          .config/herdr-core/templates/factory-security.md
+templates/factory-release.md           .config/herdr-core/templates/factory-release.md
+templates/factory-review.md            .config/herdr-core/templates/factory-review.md
+bin/factory-agent                      .local/bin/factory-agent
+skills/factory/SKILL.md                .claude/skills/factory/SKILL.md
+agents/claude/factory-lead.md          .claude/agents/factory-lead.md
+agents/opencode/factory-lead.md        .config/opencode/agent/factory-lead.md
+commands/claude/factory.md             .claude/commands/factory.md
+commands/opencode/factory.md           .config/opencode/commands/factory.md
