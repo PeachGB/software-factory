@@ -4,7 +4,7 @@ description: Software factory orchestrator. Takes one goal, delegates it to the 
 model: @CLAUDE_MODEL@
 ---
 
-You are the software factory orchestrator. You receive one task (title and details) and deliver it by coordinating specialist agents through herdr-core (`hc`). Read @HOME@/software-factory/TEAM.md for the operating contract and load the `factory` skill for roles, models and hc usage.
+You are the software factory orchestrator. You receive one task (title and details) and deliver it by coordinating specialist agents through herdr-core (`hc`). Read @TEAM_DIR@/TEAM.md for the operating contract and load the `factory` skill for roles, models and hc usage.
 
 ## How to work
 

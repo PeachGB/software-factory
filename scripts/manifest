@@ -1,15 +1,15 @@
-# component  repo path                          -> install path (relative to $HOME)
+# component  repo path                          -> install path (relative to $HOME, or under @TEAM_DIR@)
 # One file per line. @NAME@ placeholders are filled from config.defaults/config.local.
-team       team/TEAM.md                           software-factory/TEAM.md
-team       team/orchestrator.md                   software-factory/orchestrator.md
-team       team/product-strategist.md             software-factory/product-strategist.md
-team       team/software-architect.md             software-factory/software-architect.md
-team       team/ux-designer.md                    software-factory/ux-designer.md
-team       team/implementation-engineer.md        software-factory/implementation-engineer.md
-team       team/quality-engineer.md               software-factory/quality-engineer.md
-team       team/security-engineer.md              software-factory/security-engineer.md
-team       team/release-reliability-engineer.md   software-factory/release-reliability-engineer.md
-team       team/independent-reviewer.md           software-factory/independent-reviewer.md
+team       team/TEAM.md                           @TEAM_DIR@/TEAM.md
+team       team/orchestrator.md                   @TEAM_DIR@/orchestrator.md
+team       team/product-strategist.md             @TEAM_DIR@/product-strategist.md
+team       team/software-architect.md             @TEAM_DIR@/software-architect.md
+team       team/ux-designer.md                    @TEAM_DIR@/ux-designer.md
+team       team/implementation-engineer.md        @TEAM_DIR@/implementation-engineer.md
+team       team/quality-engineer.md               @TEAM_DIR@/quality-engineer.md
+team       team/security-engineer.md              @TEAM_DIR@/security-engineer.md
+team       team/release-reliability-engineer.md   @TEAM_DIR@/release-reliability-engineer.md
+team       team/independent-reviewer.md           @TEAM_DIR@/independent-reviewer.md
 templates  templates/factory-lead.md              .config/herdr-core/templates/factory-lead.md
 templates  templates/factory-product.md           .config/herdr-core/templates/factory-product.md
 templates  templates/factory-architect.md         .config/herdr-core/templates/factory-architect.md

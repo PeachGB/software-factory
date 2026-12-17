@@ -12,7 +12,17 @@ source "$REPO/config.defaults"
 # shellcheck source=/dev/null
 [ -f "$CONFIG_LOCAL" ] && source "$CONFIG_LOCAL"
 
-# Every @NAME@ placeholder that render() fills in.
+# Paths may be given with a leading ~ (config.local, setup answers).
+expand_home() { case "$1" in "~") echo "$HOME" ;; "~/"*) echo "$HOME/${1#\~/}" ;; *) echo "$1" ;; esac; }
+# How a path is written inside installed markdown: ~/... when under $HOME, so
+# the docs never contain a user name.
+tilde_path() { case "$1" in "$HOME") echo "~" ;; "$HOME/"*) echo "~/${1#"$HOME"/}" ;; *) echo "$1" ;; esac; }
+TEAM_DIR="$(expand_home "${TEAM_DIR%/}")"
+OPENCODE="$(expand_home "$OPENCODE")"
+TEAM_DIR_SHOWN="$(tilde_path "$TEAM_DIR")"
+
+# Every @NAME@ placeholder that render() fills in (@TEAM_DIR@ and @HOME@ are
+# handled separately below).
 VARS="OPENCODE CLAUDE_MODEL CLAUDE_NAME
   LEAD_FALLBACK LEAD_FALLBACK_NAME REVIEW_FALLBACK REVIEW_FALLBACK_NAME
   ARCHITECT_FALLBACK ARCHITECT_FALLBACK_NAME SECURITY_FALLBACK SECURITY_FALLBACK_NAME
@@ -26,7 +36,12 @@ has_component() { [[ " $COMPONENTS " == *" $1 "* ]]; }
 # entries: prints "src dest" pairs (dest absolute) for the selected components
 entries() {
   grep -v -e '^\s*#' -e '^\s*$' "$MANIFEST" | while read -r comp src dest; do
-    has_component "$comp" && printf '%s %s\n' "$src" "$HOME/$dest"
+    has_component "$comp" || continue
+    case "$dest" in
+      @TEAM_DIR@/*) dest="$TEAM_DIR/${dest#@TEAM_DIR@/}" ;;
+      *) dest="$HOME/$dest" ;;
+    esac
+    printf '%s %s\n' "$src" "$dest"
   done
 }
 
@@ -38,7 +53,8 @@ render() {
     val="${val//\\/\\\\}"; val="${val//|/\\|}"; val="${val//&/\\&}"
     args+=(-e "s|@$v@|$val|g")
   done
-  sed "${args[@]}" -e "s|@HOME@|$HOME|g" "$REPO/$1"
+  val="${TEAM_DIR_SHOWN//|/\\|}"; val="${val//&/\\&}"
+  sed "${args[@]}" -e "s|@TEAM_DIR@|$val|g" -e "s|@HOME@|$HOME|g" "$REPO/$1"
 }
 
 button() { python3 -I "$REPO/herdr-tasks/factory-button.py" "$@"; }

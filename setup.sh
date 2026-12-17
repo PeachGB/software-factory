@@ -40,6 +40,12 @@ if [ -f "$CONFIG_LOCAL" ]; then
   source "$CONFIG_LOCAL"
 fi
 
+expand_home() { case "$1" in "~") echo "$HOME" ;; "~/"*) echo "$HOME/${1#\~/}" ;; *) echo "$1" ;; esac; }
+tilde_path() { case "$1" in "$HOME") echo "~" ;; "$HOME/"*) echo "~/${1#"$HOME"/}" ;; *) echo "$1" ;; esac; }
+TEAM_DIR="$(expand_home "${TEAM_DIR%/}")"
+OLD_TEAM_DIR="$TEAM_DIR"
+OPENCODE="$(expand_home "$OPENCODE")"
+
 bold "Software factory setup"
 echo "  Installs the factory-* agent team for Herdr, Claude Code and OpenCode."
 echo "  Nothing is written until you confirm at the end."
@@ -73,7 +79,7 @@ echo
 # --- 2. Components -----------------------------------------------------------
 bold "2. What to install"
 declare -A DESC=(
-  [team]="team rules (TEAM.md + role docs)  -> ~/software-factory/"
+  [team]="team rules (TEAM.md + role docs)  -> $(tilde_path "$TEAM_DIR")/"
   [templates]="hc role templates (factory-*)     -> ~/.config/herdr-core/templates/"
   [launcher]="Claude -> OpenCode Go fallback    -> ~/.local/bin/factory-agent"
   [skill]="'factory' skill (Claude + OpenCode) -> ~/.claude/skills/factory/"
@@ -89,6 +95,14 @@ for c in team templates launcher skill agents commands button; do
 done
 COMPONENTS="${chosen% }"
 [ -n "$YES" ] && echo "  $COMPONENTS"
+while :; do
+  ask answer "Folder for the team rules (templates and agents point here)" "$(tilde_path "$TEAM_DIR")"
+  answer="$(expand_home "${answer%/}")"
+  case "$answer" in
+    /*) TEAM_DIR="$answer"; break ;;
+    *) warn "Use an absolute path or one starting with ~/"; [ -n "$YES" ] && exit 1 ;;
+  esac
+done
 if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then
   warn "The Claude role templates start through factory-agent; adding the launcher too."
   COMPONENTS+=" launcher"
@@ -140,7 +154,8 @@ echo
 new_config="$(cat <<EOF
 # Written by setup.sh on $(date '+%Y-%m-%d %H:%M'). Re-run ./setup.sh to change it.
 COMPONENTS="$COMPONENTS"
-OPENCODE="$OPENCODE"
+TEAM_DIR="$(tilde_path "$TEAM_DIR")"
+OPENCODE="$(tilde_path "$OPENCODE")"
 CLAUDE_MODEL="$CLAUDE_MODEL"; CLAUDE_NAME="$CLAUDE_NAME"
 LEAD_FALLBACK="$LEAD_FALLBACK"; LEAD_FALLBACK_NAME="$LEAD_FALLBACK_NAME"
 REVIEW_FALLBACK="$REVIEW_FALLBACK"; REVIEW_FALLBACK_NAME="$REVIEW_FALLBACK_NAME"
@@ -171,10 +186,31 @@ if ! yesno "Save these settings to config.local and install?" y; then
 fi
 
 # --- 5. Install --------------------------------------------------------------
-[ -f "$CONFIG_LOCAL" ] && cp -p "$CONFIG_LOCAL" "$CONFIG_LOCAL.bak-$(date +%Y%m%d-%H%M%S)"
+if [ -f "$CONFIG_LOCAL" ]; then
+  cp -p "$CONFIG_LOCAL" "$CONFIG_LOCAL.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$CONFIG_LOCAL" "$CONFIG_LOCAL.previous"
+fi
 cp "$tmp_config" "$CONFIG_LOCAL"
 ok "saved ${CONFIG_LOCAL/#$HOME/\~}"
 CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/install.sh" | sed 's/^/  /'
+
+# The team folder moved: offer to remove the copies left in the old one.
+if [ "$OLD_TEAM_DIR" != "$TEAM_DIR" ] && [ -d "$OLD_TEAM_DIR" ]; then
+  old_config="$(mktemp)"
+  { [ -f "$CONFIG_LOCAL.previous" ] && cat "$CONFIG_LOCAL.previous"; echo "TEAM_DIR=\"$OLD_TEAM_DIR\""; echo 'COMPONENTS="team"'; } > "$old_config"
+  stale="$(CONFIG_LOCAL="$old_config" "$REPO/scripts/check.sh" 2>/dev/null | sed -n 's/^ok  *//p' | grep -v 'Factory button' || true)"
+  rm -f "$old_config"
+  if [ -n "$stale" ]; then
+    echo
+    warn "The team folder moved. These unmodified files are still in the old folder $(tilde_path "$OLD_TEAM_DIR"):"
+    sed 's/^/      /' <<<"$stale"
+    if yesno "Remove them?" n; then
+      while read -r f; do rm -f "$(expand_home "$f")"; done <<<"$stale"
+      rmdir "$OLD_TEAM_DIR" 2>/dev/null && ok "removed $(tilde_path "$OLD_TEAM_DIR")" || ok "removed the files (folder kept: it has other files)"
+    fi
+  fi
+fi
+rm -f "$CONFIG_LOCAL.previous"
 echo
 bold "5. Verifying"
 if CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/check.sh" >/dev/null; then

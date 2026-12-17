@@ -5,6 +5,10 @@
 # Parts to install (any of: team templates launcher skill agents commands button)
 COMPONENTS="team templates launcher skill agents commands button"
 
+# Where the team rules (TEAM.md + role docs) are installed. Every template,
+# role, skill and agent points here.
+TEAM_DIR="$HOME/software-factory"
+
 # OpenCode binary used for the OpenCode Go roles and the fallback
 OPENCODE="$HOME/.opencode/bin/opencode"
 

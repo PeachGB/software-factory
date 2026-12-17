@@ -23,7 +23,7 @@ the Opus roles fall back to OpenCode Go automatically.
 
 | Repo path | Installed to | What it is |
 |---|---|---|
-| `team/` | `~/software-factory/` | Operating contract (`TEAM.md`) and role descriptions |
+| `team/` | `$TEAM_DIR` (default `~/software-factory`) | Operating contract (`TEAM.md`) and role descriptions |
 | `templates/` | `~/.config/herdr-core/templates/` | `hc` templates: one per role, with model and instructions |
 | `bin/factory-agent` | `~/.local/bin/` | Launcher: checks whether Claude is available, otherwise starts OpenCode with the fallback model |
 | `skills/factory/` | `~/.claude/skills/factory/` | Skill that teaches Claude Code and OpenCode how to use the team |
@@ -55,9 +55,19 @@ git clone <this repo> && cd software-factory
 ## Settings
 
 `config.defaults` holds the recommended settings: which parts to install, the
-OpenCode path, and the model for each role. `config.local` overrides them. Files
+team folder (`TEAM_DIR`), the OpenCode path, and the model for each role. `config.local` overrides them. Files
 in the repo use `@NAME@` placeholders (for example `@BUILD_MODEL@`), which are
 filled in from these settings on install.
+
+### Portability
+
+The repo contains no user names or machine paths, and `make test` fails if one gets in.
+- Paths are filled in when someone runs setup, from *their* `$HOME` and `command -v`.
+- Inside installed markdown, the team folder is written as `~/...` when it's under your home, so the docs never contain a user name.
+- The `command:` lines of the hc templates use full paths, because hc may not have OpenCode on its `PATH`.
+- `factory-agent` looks for OpenCode each time it runs: `$FACTORY_OPENCODE`, then the path chosen at setup, then `opencode` on `PATH`, then `~/.opencode/bin/opencode`.
+
+If you change `TEAM_DIR` later, `setup.sh` offers to remove the unmodified copies left in the old folder.
 
 ## Usage
 
@@ -87,8 +97,10 @@ Requirements: `hc` (herdr-core), Claude Code (`claude`), OpenCode at
 1. Edit the files in the repo.
 2. Run `make diff` to review the changes against what's installed.
 3. Run `make install`.
-4. If you edited an installed file directly instead, run `make pull` to copy
-   it back into the repo, then `git diff`.
+4. If you edited an installed file directly instead, run `make pull`, then
+   `git diff`. Only the lines you changed are copied back. Your paths in those
+   lines become `@TEAM_DIR@` / `@HOME@` again, and placeholders on lines you
+   didn't touch are kept.
 
 To add a file, add a line to `scripts/manifest`. To make a new value configurable, add it to
 `config.defaults` and to `VARS` in `scripts/lib.sh`, and ask for it in `setup.sh`.

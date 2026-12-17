@@ -7,7 +7,7 @@ description: Delegate work to the software-factory team of agents through herdr-
 
 The factory is a set of `hc` templates in `~/.config/herdr-core/templates/factory-*.md`.
 Each one launches an interactive agent with a role prompt; all roles follow the
-contract in `@HOME@/software-factory/TEAM.md`. Full `hc` manual: `hc --skill`.
+contract in `@TEAM_DIR@/TEAM.md`. Full `hc` manual: `hc --skill`.
 
 ## Roles and models
 

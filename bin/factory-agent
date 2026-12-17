@@ -8,7 +8,14 @@
 # factory-agent --mark-up <claude-model>     forget the cached status
 # FACTORY_FORCE_GO=1                         always use the fallback
 set -u
-OC=@OPENCODE@
+# OpenCode binary, found at run time: $FACTORY_OPENCODE, then the path chosen
+# at setup, then opencode on PATH, then the default install location.
+OC="${FACTORY_OPENCODE:-}"
+for c in "@OPENCODE@" "$(command -v opencode 2>/dev/null || true)" "$HOME/.opencode/bin/opencode"; do
+  [ -n "$OC" ] && break
+  [ -n "$c" ] && [ -x "$c" ] && OC="$c"
+done
+OC="${OC:-opencode}"
 dir="${XDG_RUNTIME_DIR:-/tmp}"
 ttl="${FACTORY_AGENT_TTL:-600}"
 
