@@ -39,7 +39,7 @@ the repo, the home directory is written as `@HOME@`.
 ## Quick start
 
 ```sh
-git clone <this repo> && cd software-factory
+git clone https://github.com/PeachGB/software-factory.git && cd software-factory
 ./setup.sh          # or: make setup
 ```
 
