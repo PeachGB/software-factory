@@ -91,5 +91,31 @@ else
 fi
 rm -rf "$fh"
 
+# --- ./setup.sh update and the model picker --------------------------------------
+up="$(mktemp -d)"
+mkdir -p "$up/home/.config/herdr-app/mods/tasks"
+cp "$TASKS_MAIN" "$up/home/.config/herdr-app/mods/tasks/main.js" 2>/dev/null || true
+printf 'TEAM_DIR="~/rules"\nCOMPONENTS="team templates launcher"\nLEAD_FALLBACK="opencode-go/kimi-k3.1-pro"; LEAD_FALLBACK_NAME="Kimi K3.1 Pro"\n' > "$up/config.local"
+HOME="$up/home" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$up/config.local" \
+  TASKS_MAIN="$up/home/.config/herdr-app/mods/tasks/main.js" "$REPO/scripts/install.sh" >/dev/null
+# update mode: no questions, keeps settings, warns about new components
+out="$(printf '' | timeout 60 env HOME="$up/home" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$up/config.local" \
+  TASKS_MAIN="$up/home/.config/herdr-app/mods/tasks/main.js" "$REPO/setup.sh" update 2>&1)"
+echo "$out" | grep -q "Software factory update" || { echo "FAIL: update mode banner"; fail=1; }
+echo "$out" | grep -q "new component available" || { echo "FAIL: update mode new-component notice"; fail=1; }
+grep -q 'LEAD_FALLBACK="opencode-go/kimi-k3.1-pro"' "$up/config.local" || { echo "FAIL: update mode changed settings"; fail=1; }
+# update mode without an installation refuses
+printf '' | HOME="$up/home" CONFIG_LOCAL="$up/none" "$REPO/setup.sh" update >/dev/null 2>&1 \
+  && { echo "FAIL: update without config.local should refuse"; fail=1; }
+# model picker: pick 1, keep (Enter), invalid, custom id
+{ printf '\n%.0s' $(seq 1 9); printf 'n\n\n1\n\n9\nn\nopencode-go/mimo-v2.6-pro\ny\n'; } > "$up/answers"
+timeout 90 env HOME="$up/home" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$up/config.local" \
+  TASKS_MAIN="$up/home/.config/herdr-app/mods/tasks/main.js" "$REPO/setup.sh" < "$up/answers" >/dev/null 2>&1
+cfg="$(cat "$up/config.local")"
+grep -q 'LEAD_FALLBACK="opencode-go/glm-5.3"' <<<"$cfg" || { echo "FAIL: picker did not apply option 1"; fail=1; }
+grep -q 'ARCHITECT_FALLBACK="opencode-go/glm-5.3"' <<<"$cfg" || { echo "FAIL: Enter did not keep default"; fail=1; }
+grep -q 'SECURITY_FALLBACK="opencode-go/mimo-v2.6-pro"' <<<"$cfg" || { echo "FAIL: custom id not applied"; fail=1; }
+rm -rf "$up"
+
 [ "$fail" = 0 ] && echo "all tests passed"
 exit $fail

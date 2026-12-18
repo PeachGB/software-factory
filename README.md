@@ -11,15 +11,20 @@ a task**, a watcher moves the affected role to OpenCode Go
 
 | Role | Template | Model | Fallback |
 |---|---|---|---|
-| Orchestrator | `factory-lead` | Opus | Kimi K3.1 Pro |
-| Architect | `factory-architect` | Opus | GLM-5.4 |
-| Reviewer | `factory-review` | Opus | Kimi K3.1 Pro |
-| Security | `factory-security` | Opus | GLM-5.4 |
+| Orchestrator | `factory-lead` | Opus | GLM-5.3 |
+| Architect | `factory-architect` | Opus | GLM-5.3 |
+| Reviewer | `factory-review` | Opus | GLM-5.3 |
+| Security | `factory-security` | Opus | Step-5 |
 | Implementation | `factory-build` | DeepSeek V4.1 Flash | – |
 | Release | `factory-release` | DeepSeek V4.1 Flash | – |
 | QA | `factory-qa` | GLM-5.3 | – |
 | Product | `factory-product` | GLM-5.3 | – |
-| UX design | `factory-design` | Kimi K3.1 Pro | – |
+| UX design | `factory-design` | Qwen3.7 Plus | – |
+
+Fallbacks are picked for allowance efficiency: GLM-5.3 costs about 4.5x less
+of the monthly OpenCode Go allowance than Kimi K3.1 Pro per session, and
+Step-5 is a recent featured flagship. `models.json` holds the suggestions with
+their trade-offs; quality between models is not benchmarked here.
 
 ## What's in the repo
 
@@ -59,7 +64,15 @@ Run it from the repo folder (or `make -C <repo folder> setup` from anywhere).
 4. Saves your answers to `config.local` (gitignored).
 5. Shows exactly which files it will write, then installs only after you confirm. Any file it replaces is backed up first.
 
-`./setup.sh --yes` accepts every default without asking.
+`./setup.sh --yes` accepts every default without asking. When you customize
+models, each role shows numbered suggestions from `models.json` with a one-line
+pro/con and a cost column (`$` = allowance per session: `$` under 0.3% of your
+monthly OpenCode Go allowance, `$$$$$` over 4%).
+
+To update an existing installation without questions: `./setup.sh update` (or
+`make update`). It keeps your settings and install locations, warns about
+components added since your setup, and installs. `./setup.sh update --dry-run`
+only shows what would change.
 
 ### Updating
 
@@ -104,6 +117,7 @@ If you change `TEAM_DIR` later, `setup.sh` offers to remove the unmodified copie
 
 ```sh
 make setup     # interactive setup (same as ./setup.sh)
+make update    # update an existing install with the saved settings, no questions
 make check     # compare the repo with what's installed (read-only)
 make diff      # the same, with full diffs
 make dry-run   # what install would change
@@ -183,7 +197,8 @@ answer until the limit resets.
 
 To add a file, add a line to `scripts/manifest`. To make a new value configurable, add it to
 `config.defaults` and to `VARS` in `scripts/lib.sh`, and ask for it in `setup.sh`.
-To add a component, also add it to the component loop in `setup.sh`.
+To add a component, also add it to the component loop in `setup.sh`. To change the
+model suggestions shown by setup, edit `models.json`.
 
 `make test` runs everything:
 - shell syntax checks;

@@ -9,13 +9,18 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_LOCAL="${CONFIG_LOCAL:-$REPO/config.local}"
+MODELPICK="python3 -I $REPO/scripts/modelpick.py"
 YES=""
 RECONFIGURE=""
+UPDATE=""
+DRY=""
 for arg in "$@"; do
   case "$arg" in
     -y|--yes) YES=1 ;;
     --reconfigure) RECONFIGURE=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --dry-run) DRY=1 ;;
+    update) UPDATE=1; YES=1 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -77,9 +82,9 @@ OPENCODE="$(expand_home "$OPENCODE")"
 bold "Software factory setup"
 echo "  Installs the factory-* agent team for Herdr, Claude Code and OpenCode."
 echo "  Nothing is written until you confirm at the end."
-if [ -n "$INSTALLED" ]; then
-  echo "  Existing installation found ($INSTALLED): updating it in place, with your"
-  echo "  current settings as defaults. Install locations are kept (--reconfigure to change them)."
+if [ -n "$UPDATE" ] && [ ! -f "$CONFIG_LOCAL" ]; then
+  echo "No existing installation found in this config (no config.local). Run ./setup.sh first." >&2
+  exit 1
 fi
 echo
 
@@ -104,11 +109,36 @@ else warn "Herdr tasks mod not found: the task queue button will be skipped"; HA
 if [ "$missing" = 1 ]; then
   echo
   warn "Some requirements are missing. The files can still be installed, but the agents won't run until they're installed."
-  yesno "Continue anyway?" n || exit 1
+  if [ -n "$UPDATE" ]; then
+    warn "Some requirements are missing; updating the files anyway."
+  else
+    yesno "Continue anyway?" n || exit 1
+  fi
 fi
 echo
 
 # --- 2. Components -----------------------------------------------------------
+# --- update mode: apply with the saved settings, no questions ------------------
+if [ -n "$UPDATE" ]; then
+  bold "Software factory update"
+  echo "  Applying the repo with your saved settings (./setup.sh to change them)."
+  for c in $ALL_COMPONENTS; do
+    [[ " $COMPONENTS " == *" $c "* ]] || warn "new component available: $c (run ./setup.sh to add it)"
+  done
+  if [ -n "$DRY" ]; then
+    CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" DRY=1 "$REPO/scripts/install.sh" | sed 's/^/  /'
+  else
+    CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/install.sh" | sed 's/^/  /'
+    echo
+    if CONFIG_LOCAL="$CONFIG_LOCAL" TASKS_MAIN="$TASKS_MAIN" "$REPO/scripts/check.sh" >/dev/null; then
+      ok "Installed files match the repo and your settings."
+    else
+      bad "Some files don't match; run: make diff"; exit 1
+    fi
+  fi
+  exit 0
+fi
+
 bold "2. What to install"
 declare -A DESC=(
   [team]="team rules (TEAM.md + role docs)  -> $(tilde_path "$TEAM_DIR")/"
@@ -165,36 +195,53 @@ printf '  %-10s %-34s %s\n' lead "claude/$CLAUDE_MODEL" "$LEAD_FALLBACK" \
   security "claude/$CLAUDE_MODEL" "$SECURITY_FALLBACK" build "$BUILD_MODEL" - release "$RELEASE_MODEL" - \
   qa "$QA_MODEL" - product "$PRODUCT_MODEL" - design "$DESIGN_MODEL" -
 
-# pick_model <VAR> <label>: ask for a model id, keep the display name if unchanged
+# pick_model <VAR>: numbered suggestions with one-line pros/cons (models.json);
+# Enter keeps the current one, a number picks it, "n" types another id.
 pick_model() {
-  local var=$1 label=$2 old="${!1}" new name_var="${1/_MODEL/_NAME}"
+  local var=$1 old="${!1}" reply picked="" id name name_var="${1/_MODEL/_NAME}"
   [ "$name_var" = "$var" ] && name_var="${var}_NAME"
-  ask new "$label" "$old"
-  if [ "$new" != "$old" ]; then
-    if [ -n "$GO_MODELS" ] && [[ "$new" == opencode-go/* ]] && ! grep -qx "$new" <<<"$GO_MODELS"; then
-      warn "$new is not in your OpenCode Go model list (opencode models). Keeping it anyway."
-    fi
-    printf -v "$var" '%s' "$new"
-    printf -v "$name_var" '%s' "${new#opencode-go/}"
+  echo
+  $MODELPICK show "$var" "$old" || true
+  [ -z "$YES" ] && { read -r -p "  choice: " reply || true; } || true
+  case "$reply" in
+    "") return 0 ;;
+    n|N)
+      read -r -p "  model id: " picked || true
+      [ -z "$picked" ] && return 0
+      ;;
+    *)
+      picked="$($MODELPICK get "$var" "$reply" 2>/dev/null)" || picked=""
+      if [ -z "$picked" ]; then
+        warn "invalid choice; keeping ${old}"
+        return 0
+      fi
+      ;;
+  esac
+  id="${picked%%$'\t'*}"; name="${picked#*$'\t'}"
+  if [ -n "$GO_MODELS" ] && [[ "$id" == opencode-go/* ]] && ! grep -qx "$id" <<<"$GO_MODELS"; then
+    warn "$id is not in your OpenCode Go model list (opencode models). Keeping it anyway."
   fi
+  printf -v "$var" '%s' "$id"
+  printf -v "$name_var" '%s' "${name:-${id#opencode-go/}}"
 }
 if ! yesno "Use these models?" y; then
-  echo "  Enter a model id, or press Enter to keep the current one."
-  echo "  OpenCode Go ids look like opencode-go/<model> (list them with: opencode models)."
+  echo "  Cost column: allowance used per typical agent session ($ = under 0.3% of your"
+  echo "  monthly OpenCode Go allowance, $$ = under 1%, $$$ ~ 2%, $$$$ ~ 3%, $$$$$ over 4%)."
+  echo "  Option 1 is the recommendation."
   old_claude="$CLAUDE_MODEL"
-  ask CLAUDE_MODEL "Claude model for lead/architect/review/security (opus, sonnet, ...)" "$CLAUDE_MODEL"
+  pick_model CLAUDE_MODEL
   if [ "$CLAUDE_MODEL" != "$old_claude" ]; then
     CLAUDE_NAME="$(tr '[:lower:]' '[:upper:]' <<<"${CLAUDE_MODEL:0:1}")${CLAUDE_MODEL:1}"
   fi
-  pick_model LEAD_FALLBACK "Fallback for lead"
-  pick_model ARCHITECT_FALLBACK "Fallback for architect"
-  pick_model REVIEW_FALLBACK "Fallback for review"
-  pick_model SECURITY_FALLBACK "Fallback for security"
-  pick_model BUILD_MODEL "Model for build"
-  pick_model RELEASE_MODEL "Model for release"
-  pick_model QA_MODEL "Model for qa"
-  pick_model PRODUCT_MODEL "Model for product"
-  pick_model DESIGN_MODEL "Model for design"
+  pick_model LEAD_FALLBACK
+  pick_model ARCHITECT_FALLBACK
+  pick_model REVIEW_FALLBACK
+  pick_model SECURITY_FALLBACK
+  pick_model BUILD_MODEL
+  pick_model RELEASE_MODEL
+  pick_model QA_MODEL
+  pick_model PRODUCT_MODEL
+  pick_model DESIGN_MODEL
 fi
 echo
 

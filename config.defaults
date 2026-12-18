@@ -17,17 +17,17 @@ CLAUDE_MODEL="opus"
 CLAUDE_NAME="Opus"
 
 # OpenCode Go fallback models for the Claude roles when Claude is unavailable
-LEAD_FALLBACK="opencode-go/kimi-k3.1-pro";      LEAD_FALLBACK_NAME="Kimi K3.1 Pro"
-REVIEW_FALLBACK="opencode-go/kimi-k3.1-pro";    REVIEW_FALLBACK_NAME="Kimi K3.1 Pro"
-ARCHITECT_FALLBACK="opencode-go/glm-5.4";       ARCHITECT_FALLBACK_NAME="GLM-5.4"
-SECURITY_FALLBACK="opencode-go/glm-5.4";        SECURITY_FALLBACK_NAME="GLM-5.4"
+LEAD_FALLBACK="opencode-go/glm-5.3";          LEAD_FALLBACK_NAME="GLM-5.3"
+REVIEW_FALLBACK="opencode-go/glm-5.3";        REVIEW_FALLBACK_NAME="GLM-5.3"
+ARCHITECT_FALLBACK="opencode-go/glm-5.3";     ARCHITECT_FALLBACK_NAME="GLM-5.3"
+SECURITY_FALLBACK="opencode-go/step-5";       SECURITY_FALLBACK_NAME="Step-5"
 
 # OpenCode Go models for the execution roles
 BUILD_MODEL="opencode-go/deepseek-v4.1-flash";  BUILD_NAME="DeepSeek V4.1 Flash"
 RELEASE_MODEL="opencode-go/deepseek-v4.1-flash"; RELEASE_NAME="DeepSeek V4.1 Flash"
 QA_MODEL="opencode-go/glm-5.3";                 QA_NAME="GLM-5.3"
 PRODUCT_MODEL="opencode-go/glm-5.3";            PRODUCT_NAME="GLM-5.3"
-DESIGN_MODEL="opencode-go/kimi-k3.1-pro";       DESIGN_NAME="Kimi K3.1 Pro"
+DESIGN_MODEL="opencode-go/qwen3.7-plus";      DESIGN_NAME="Qwen3.7 Plus"
 
 # Watcher (factory-watch): moves factory roles from Claude to OpenCode Go when
 # Claude hits its usage limit mid-task. 1 = do it automatically; 0 = only
