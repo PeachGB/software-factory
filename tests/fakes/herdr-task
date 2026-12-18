@@ -14,6 +14,8 @@ if args[:2] == ["agent", "list"]:
 elif args[:2] == ["queue", "status"]:
     p = os.path.join(D, "queue-status.json")
     print(open(p).read() if os.path.exists(p) else '{"exists": false}')
+elif args[:2] == ["queue", "start"]:
+    print('{"ok": true}')
 elif args[:2] == ["run", "stop"]:
     print('{"ok": true}')
 else:

@@ -29,13 +29,13 @@ def load_module():
     return mod
 
 
-def term(addr, name=None, engine="claude", state="idle", parent=None, template=None, labels=None):
+def term(addr, name=None, engine="claude", state="idle", parent=None, template=None, labels=None, turn=3):
     lb = {"factory.engine": engine, "factory.claude": "opus", "factory.fallback": "opencode-go/kimi-k3.1-pro"} \
         if engine else {}
     lb.update(labels or {})
     return {"address": addr, "name": name, "state": "live", "parent": parent, "template": template,
             "cwd": "/tmp/repo", "argv": ["sh", "-c", "factory-agent opus opencode-go/kimi-k3.1-pro"],
-            "labels": lb, "status": {"state": state}, "turn": 3}
+            "labels": lb, "status": {"state": state}, "turn": turn}
 
 
 class LimitDetection(unittest.TestCase):
@@ -159,6 +159,52 @@ class Scenarios(unittest.TestCase):
         self.watch("scan")
         self.assertIn(["herdr-task", "run", "stop", "--run", "run-7", "--project", "/tmp/repo"], self.mutations())
         self.assertIn(["hc", "kill", "t1"], self.mutations())  # no agents of its own: closed now
+
+    def test_queue_auto_mode_relaunches_and_note_names_live_agents(self):
+        q = {"address": "t1", "runId": "run-1", "taskId": "task-1", "taskTitle": "T",
+             "projectId": json.dumps([None, "/tmp/repo"])}
+        kid = term("t3", "rev-go", engine="go", state="idle", parent="t1")
+        self.world([term("t1", None), kid], {"t1": LIMIT_SCREEN}, [q])
+        write(os.path.join(self.dir, "queue-status.json"), json.dumps(
+            {"exists": True, "mode": "auto", "activeRuns": [dict(q, terminal="t1")]}))
+        self.watch("scan")
+        calls = self.mutations()
+        self.assertIn(["herdr-task", "queue", "start", "--project", "/tmp/repo", "--task", "task-1"], calls)
+        with open(os.path.join(self.dir, "state", "watch.json")) as f:
+            pending = json.load(f)["pending"]
+        self.assertEqual(len(pending), 1)
+        self.assertNotIn("msg", pending[0])  # references only; rebuilt when sent
+        # the queue relaunches as t5 (busy on its first turn); the note is sent
+        # right away - hc holds the draft - and names the child alive *then*
+        self.world(self.terms() + [term("t5", None, engine="go", state="working", turn=0)],
+                   queue=[dict(q, address="t5", runId="run-2")])
+        self.watch("scan")
+        note = next(c for c in self.mutations() if c[:3] == ["hc", "send", "t5"])
+        self.assertIn("rev-go", note[3])
+
+    def test_queue_manual_mode_waits_for_start(self):
+        q = {"address": "t1", "runId": "run-1", "taskId": "task-1", "taskTitle": "T",
+             "projectId": json.dumps([None, "/tmp/repo"])}
+        self.world([term("t1", None)], {"t1": LIMIT_SCREEN}, [q])
+        write(os.path.join(self.dir, "queue-status.json"), json.dumps(
+            {"exists": True, "mode": "manual", "activeRuns": [dict(q, terminal="t1")]}))
+        self.watch("scan")
+        self.assertFalse(any(c[:3] == ["herdr-task", "queue", "start"] for c in self.mutations()))
+
+    def test_scan_keeps_working_when_the_state_dir_is_unwritable(self):
+        import stat
+        ro = os.path.join(self.dir, "readonly")
+        os.makedirs(ro)
+        os.chmod(ro, stat.S_IRUSR | stat.S_IXUSR)  # no write permission
+        self.env["FACTORY_WATCH_HOME"] = os.path.join(ro, "state")
+        self.world([term("t2", "review-x", template="factory-review")], {"t2": LIMIT_SCREEN})
+        r = self.watch("scan")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("state dir unusable", r.stderr)
+        calls = self.mutations()
+        self.assertTrue(any(c[:2] == ["hc", "run"] for c in calls))  # the handover still happened
+        self.assertIn(["hc", "kill", "t2"], calls)
+        os.chmod(ro, stat.S_IRWXU)
 
     def test_leaves_working_unlabelled_and_go_terminals_alone(self):
         self.world([term("t1", "busy", state="working"),

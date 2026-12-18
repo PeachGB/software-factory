@@ -105,10 +105,13 @@ def jsonout(args, timeout=60):
 
 def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
-    print(line, flush=True)
-    os.makedirs(STATE_HOME, exist_ok=True)
-    with open(os.path.join(STATE_HOME, "watch.log"), "a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    print(line, flush=True)  # goes to the journal even when the disk is full
+    try:
+        os.makedirs(STATE_HOME, exist_ok=True)
+        with open(os.path.join(STATE_HOME, "watch.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError as e:
+        print(f"watcher: could not write the log ({e})", file=sys.stderr, flush=True)
 
 
 def notify(msg):
@@ -116,33 +119,72 @@ def notify(msg):
         sh(["notify-send", "-a", "software-factory", "Software factory", msg], timeout=10)
 
 
+def notify_or_log(msg):
+    """notify() that still reaches the journal when the state dir is unusable."""
+    notify(msg)
+    if not STATE_OK:
+        log(msg)
+
+
+STATE_OK = True
+
+
 class State:
-    """Handover counters and pending queue adoptions, kept across restarts."""
+    """Handover counters and pending queue adoptions, kept across restarts.
+    Degrades to in-memory only when the state dir can't be written (full disk):
+    the watcher keeps working, it just forgets counts on restart."""
 
     def __init__(self):
-        os.makedirs(STATE_HOME, exist_ok=True)
+        try:
+            os.makedirs(STATE_HOME, exist_ok=True)
+        except OSError:
+            pass  # reported as degraded in __enter__
         self.path = os.path.join(STATE_HOME, "watch.json")
 
-    def __enter__(self):
-        self.lockf = open(os.path.join(STATE_HOME, "watch.lock"), "w")
-        fcntl.flock(self.lockf, fcntl.LOCK_EX)
+    def _load(self):
         try:
-            self.data = json.load(open(self.path, encoding="utf-8"))
+            data = json.load(open(self.path, encoding="utf-8"))
         except (OSError, ValueError):
-            self.data = {}
-        self.data.setdefault("handovers", {})
-        self.data.setdefault("pending", [])
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data.setdefault("handovers", {})
+        data.setdefault("pending", [])
+        return data
+
+    def __enter__(self):
+        global STATE_OK
+        try:
+            self.lockf = open(os.path.join(STATE_HOME, "watch.lock"), "w")
+            fcntl.flock(self.lockf, fcntl.LOCK_EX)
+        except OSError as e:
+            STATE_OK = False
+            print(f"watcher: state dir unusable ({e}); continuing without state", file=sys.stderr, flush=True)
+            self.lockf = None
+            self.degraded = True
+            self.data = self._load()
+            return self
+        self.degraded = False
+        self.data = self._load()
         return self
 
     def __exit__(self, exc_type, *exc):
+        if self.lockf is None:
+            return False
         if exc_type is not None:
             fcntl.flock(self.lockf, fcntl.LOCK_UN)
             self.lockf.close()
             return False
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=1)
-        os.replace(tmp, self.path)
+        global STATE_OK
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=1)
+            os.replace(tmp, self.path)
+            STATE_OK = True
+        except OSError as e:
+            STATE_OK = False
+            print(f"watcher: could not save state ({e})", file=sys.stderr, flush=True)
         fcntl.flock(self.lockf, fcntl.LOCK_UN)
         self.lockf.close()
 
@@ -232,10 +274,14 @@ def queue_map(terms):
         st = jsonout([HERDR_TASK, "queue", "status", "--project", folder]) or {}
         if not st.get("exists"):
             continue
+        mode = st.get("mode")
         for r in st.get("activeRuns") or []:
-            if r.get("terminal") and r["terminal"] not in out:
+            if not r.get("terminal"):
+                continue
+            if r["terminal"] not in out:
                 out[r["terminal"]] = {"runId": r["runId"], "taskId": r.get("taskId"),
                                       "taskTitle": r.get("taskTitle"), "project": folder}
+            out[r["terminal"]]["mode"] = mode
     return out
 
 
@@ -294,6 +340,7 @@ def plan_for(t, terms, qmap, reason, force=False):
 
     if q:
         project = q["project"] or t.get("cwd") or HOME
+        task_id = q["taskId"]
         steps.append((f"stop tracking task \"{q['taskTitle']}\" in the queue; it returns to the queue "
                       f"and is relaunched on {go_model} (auto mode: now; manual mode: when you press Start)",
                       lambda: sh([HERDR_TASK, "run", "stop", "--run", q["runId"], "--project", project], check=True)))
@@ -303,12 +350,20 @@ def plan_for(t, terms, qmap, reason, force=False):
         else:
             steps.append((f"close {label_of(t)}", lambda: sh([HC, "kill", addr])))
 
+        # The takeover note is built when it is sent, so it names the agents
+        # that are *then* still running (a child may itself have been handed
+        # over after this plan was made). Only references are stored.
         def remember():
-            msg = takeover_message(t, reason, kids, head, tail, None)
             with State() as st:
-                st.data["pending"].append({"taskId": q["taskId"], "old": addr, "msg": msg,
-                                           "title": q["taskTitle"], "since": time.time()})
+                st.data["pending"].append({"taskId": task_id, "old": addr,
+                                            "title": q["taskTitle"], "since": time.time()})
         steps.append(("send the relaunched lead a takeover note (repo state, agents to adopt)", remember))
+        if q.get("mode") == "auto":
+            steps.append((f"start the queued task now through the queue (auto mode)", lambda: sh(
+                [HERDR_TASK, "queue", "start", "--project", project, "--task", task_id],
+                check=True, timeout=120)))
+        else:
+            steps.append(("manual mode: the task waits in the queue until you press Start", None))
         return steps
 
     parent = t.get("parent")
@@ -365,7 +420,7 @@ def do_handover(t, terms, qmap, reason, force=False, dry=False, confirm=None):
         return False
     steps = plan_for(t, terms, qmap, reason, force)
     print(f"Move {label_of(t)} ({role(t)}) to OpenCode Go" + (f" [{reason}]" if reason else "") + ":")
-    for i, (desc, _) in enumerate(steps, 1):
+    for i, (desc, _action) in enumerate(steps, 1):
         print(f"  {i}. {desc}")
     if dry:
         return True
@@ -373,7 +428,8 @@ def do_handover(t, terms, qmap, reason, force=False, dry=False, confirm=None):
         print("Nothing changed.")
         return False
     for desc, action in steps:
-        action()
+        if action:
+            action()
     with State() as st:
         st.data["handovers"][key] = count + 1
     msg = f"{label_of(t)} ({role(t)}) moved to OpenCode Go: {reason}"
@@ -396,6 +452,7 @@ def maintain(terms, qmap):
         elif not any(k.get("parent") == t["address"] for k in terms):
             sh([HC, "kill", t["address"]])
             log(f"{label_of(t)}: its agents finished; closed it")
+    old_by_addr = {t["address"]: t for t in terms}
     with State() as st:
         keep = []
         for p in st.data["pending"]:
@@ -404,8 +461,19 @@ def maintain(terms, qmap):
                 continue
             new = next((a for a, q in qmap.items() if q["taskId"] == p["taskId"] and a != p["old"]), None)
             nt = next((x for x in terms if x["address"] == new), None)
-            if nt and (nt.get("turn") or 0) >= 1:
-                code, _, err = sh([HC, "send", new, p["msg"]])
+            # turn >= 1 means it finished a turn (the task clearly arrived);
+            # "working" means the queue delivered and it is busy: send now and
+            # hc holds the draft until it is idle.
+            if nt and ((nt.get("turn") or 0) >= 1 or status_of(nt) == "working"):
+                old = old_by_addr.get(p["old"])
+                kids = [k for k in terms if k.get("parent") == p["old"]] if old else []
+                head, tail = history_excerpts(p["old"]) if old else ("", "")
+                reason = (limit_line(screen(p["old"])) if old else None) or "Claude hit its usage limit"
+                # rebuild rather than reuse a stored message: children may have
+                # been handed over too after the plan was made
+                msg = takeover_message(old, reason, kids, head, tail, None) if old \
+                    else p.get("msg") or f"You are taking over task \"{p.get('title')}\" after its lead hit Claude's usage limit. Check git status and continue."
+                code, _, err = sh([HC, "send", new, msg])
                 if code == 0:
                     log(f"sent the takeover note for \"{p.get('title')}\" to {label_of(nt)}")
                     continue
@@ -420,7 +488,11 @@ def scan():
     """One pass. Returns True while there is something to watch."""
     terms = live_terminals()
     qmap = queue_map(terms)
-    busy = maintain(terms, qmap)
+    try:
+        busy = maintain(terms, qmap)
+    except Exception as e:
+        log(f"maintain failed (kept watching): {e}")
+        busy = True
     for t in terms:
         lb = labels(t)
         if lb.get("factory.engine") != "claude" or lb.get("factory.superseded") == "1":
