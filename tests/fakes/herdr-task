@@ -15,7 +15,10 @@ elif args[:2] == ["queue", "status"]:
     p = os.path.join(D, "queue-status.json")
     print(open(p).read() if os.path.exists(p) else '{"exists": false}')
 elif args[:2] == ["queue", "start"]:
-    print('{"ok": true}')
+    p = os.path.join(D, "queue-start.json")
+    res = json.load(open(p)) if os.path.exists(p) else {"ok": True, "started": True}
+    print(json.dumps(res))
+    sys.exit(0 if res.get("ok") else 1)
 elif args[:2] == ["run", "stop"]:
     print('{"ok": true}')
 else:

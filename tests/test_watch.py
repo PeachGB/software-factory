@@ -182,6 +182,109 @@ class Scenarios(unittest.TestCase):
         note = next(c for c in self.mutations() if c[:3] == ["hc", "send", "t5"])
         self.assertIn("rev-go", note[3])
 
+    def at_parallel_limit(self, first=None):
+        """Hand over a queue lead whose relaunch is refused (parallel limit by default)."""
+        q = {"address": "t1", "runId": "run-1", "taskId": "task-1", "taskTitle": "T",
+             "projectId": json.dumps([None, "/tmp/repo"])}
+        self.world([term("t1", None)], {"t1": LIMIT_SCREEN}, [q])
+        self.queue_mode("auto", [dict(q, terminal="t1")])
+        self.start_result(first or {"ok": True, "started": False, "reason": "parallel_limit"})
+        self.watch("scan")
+        self.assertEqual(self.starts(), 1)
+        self.assertEqual(self.pending()[0].get("retry"), "/tmp/repo")
+        self.world([])
+        self.queue_mode("auto", [])
+
+    def queue_mode(self, mode, runs):
+        write(os.path.join(self.dir, "queue-status.json"),
+              json.dumps({"ok": True, "exists": True, "mode": mode, "activeRuns": runs}))
+
+    def start_result(self, res):
+        write(os.path.join(self.dir, "queue-start.json"), json.dumps(res))
+
+    def starts(self):
+        return sum(1 for c in self.calls() if c[:3] == ["herdr-task", "queue", "start"])
+
+    def pending(self):
+        with open(os.path.join(self.dir, "state", "watch.json")) as f:
+            return json.load(f)["pending"]
+
+    def test_queue_parallel_limit_is_retried_until_started(self):
+        self.at_parallel_limit()
+        self.watch("scan")  # still full
+        self.assertEqual(self.starts(), 2)
+        self.assertIn("retry", self.pending()[0])
+        self.start_result({"ok": True, "started": True})
+        self.watch("scan")
+        self.assertEqual(self.starts(), 3)
+        self.assertNotIn("retry", self.pending()[0])  # the takeover note is still owed
+        self.watch("scan")
+        self.assertEqual(self.starts(), 3)
+
+    def test_queue_retry_stops_when_the_user_switches_to_manual(self):
+        self.at_parallel_limit()
+        self.queue_mode("manual", [])
+        self.watch("scan")
+        self.assertEqual(self.starts(), 1)
+        self.assertNotIn("retry", self.pending()[0])
+
+    def test_queue_retry_stops_when_the_queue_already_took_the_task(self):
+        self.at_parallel_limit()
+        self.start_result({"ok": False, "error": {"code": "task_not_queued", "message": "running"}})
+        self.watch("scan")
+        self.assertNotIn("retry", self.pending()[0])
+        self.watch("scan")
+        self.assertEqual(self.starts(), 2)
+
+    def test_queue_retry_survives_tracker_timeouts(self):
+        self.at_parallel_limit()
+        self.start_result({"ok": False, "error": {"code": "tracker_timeout", "message": "no response"}})
+        for _ in range(4):
+            self.watch("scan")
+        self.assertEqual(self.starts(), 5)
+        self.assertIn("retry", self.pending()[0])
+
+    def test_queue_retry_waits_while_the_tracker_is_unreachable(self):
+        self.at_parallel_limit()
+        write(os.path.join(self.dir, "queue-status.json"), json.dumps({"ok": False}))
+        self.watch("scan")
+        self.assertEqual(self.starts(), 1)
+        self.assertIn("retry", self.pending()[0])
+
+    def test_failed_launches_are_retried_a_few_times_only(self):
+        failed = {"ok": False, "error": {"code": "launch_failed", "message": "no tab"}}
+        self.at_parallel_limit(first=failed)  # attempt 1 is the handover itself
+        for _ in range(4):
+            self.watch("scan")
+        self.assertEqual(self.starts(), 3)
+        self.assertNotIn("retry", self.pending()[0])
+        with open(os.path.join(self.dir, "state", "watch.log")) as f:
+            self.assertIn("needs you", f.read())
+
+    def test_launch_in_progress_is_checked_again(self):
+        self.at_parallel_limit(first={"ok": True, "started": False, "reason": "already_starting"})
+        self.start_result({"ok": False, "error": {"code": "task_not_queued", "message": "running"}})
+        self.watch("scan")
+        self.assertNotIn("retry", self.pending()[0])
+
+    def test_deleted_task_is_dropped(self):
+        self.at_parallel_limit()
+        self.start_result({"ok": False, "error": {"code": "unknown_task", "message": "gone"}})
+        self.watch("scan")
+        self.assertEqual(self.pending(), [])
+
+    def test_old_cli_without_started_and_note_after_a_retry(self):
+        self.at_parallel_limit()
+        self.start_result({"ok": True})
+        self.watch("scan")
+        self.assertNotIn("retry", self.pending()[0])
+        self.world([term("t5", None, engine="go", state="working", turn=0)],
+                   queue=[{"address": "t5", "runId": "run-2", "taskId": "task-1", "taskTitle": "T",
+                           "projectId": json.dumps([None, "/tmp/repo"])}])
+        self.watch("scan")
+        self.assertEqual(sum(1 for c in self.mutations() if c[:3] == ["hc", "send", "t5"]), 1)
+        self.assertEqual(self.pending(), [])
+
     def test_queue_manual_mode_waits_for_start(self):
         q = {"address": "t1", "runId": "run-1", "taskId": "task-1", "taskTitle": "T",
              "projectId": json.dumps([None, "/tmp/repo"])}

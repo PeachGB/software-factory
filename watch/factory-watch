@@ -40,6 +40,7 @@ AUTO = setting("AUTO", "@WATCH_AUTO@", True)
 INTERVAL = setting("INTERVAL", "@WATCH_INTERVAL@", 60)
 IDLE_EXIT = setting("IDLE_EXIT", "@WATCH_IDLE_EXIT@", 600)
 MAX_HANDOVERS = setting("MAX_HANDOVERS", "@WATCH_MAX_HANDOVERS@", 2)
+MAX_START_FAILURES = 3  # failed queue launches of one task before asking the user
 NOTIFY = setting("NOTIFY", "@WATCH_NOTIFY@", True)
 
 HC = os.environ.get("FACTORY_HC") or "hc"
@@ -359,9 +360,14 @@ def plan_for(t, terms, qmap, reason, force=False):
                                             "title": q["taskTitle"], "since": time.time()})
         steps.append(("send the relaunched lead a takeover note (repo state, agents to adopt)", remember))
         if q.get("mode") == "auto":
-            steps.append((f"start the queued task now through the queue (auto mode)", lambda: sh(
-                [HERDR_TASK, "queue", "start", "--project", project, "--task", task_id],
-                check=True, timeout=120)))
+            def relaunch():
+                with State() as st:
+                    for p in st.data["pending"]:
+                        if p["taskId"] == task_id and p["old"] == addr:
+                            p["retry"] = project
+                start_pending(task_id, addr, project, q["taskTitle"])
+            steps.append(("start the queued task now through the queue (auto mode; retried while the "
+                          "project is at its parallel limit)", relaunch))
         else:
             steps.append(("manual mode: the task waits in the queue until you press Start", None))
         return steps
@@ -399,6 +405,84 @@ def plan_for(t, terms, qmap, reason, force=False):
     else:
         steps.append((f"close {label_of(t)}", lambda: sh([HC, "kill", addr])))
     return steps
+
+
+def queue_start(project, task_id):
+    """Ask the queue to start one task: (outcome, detail). Outcomes:
+    started; busy (at the parallel limit, launching, or no answer: ask again);
+    taken (no longer queued); unknown (deleted); failed (the launch failed)."""
+    code, out, err = sh([HERDR_TASK, "queue", "start", "--project", project, "--task", task_id], timeout=120)
+    try:
+        res = json.loads(out)
+    except ValueError:
+        res = None
+    if not isinstance(res, dict):
+        res = {}
+    if code != 0 or res.get("ok") is False:
+        e = res.get("error")
+        e = e if isinstance(e, dict) else {}
+        outcome = {"task_not_queued": "taken", "unknown_task": "unknown",
+                   "tracker_timeout": "busy"}.get(e.get("code"), "failed")
+        return outcome, e.get("message") or err.strip() or out.strip() or f"exit {code}"
+    # a refusal is a success with started:false; older CLIs don't send "started"
+    if res.get("started") is False:
+        return "busy", res.get("reason") or "not started"
+    return "started", ""
+
+
+def start_pending(task_id, old, project, title):
+    """Try to start a requeued task and record in its pending entry whether to
+    try again. The state lock is not held while launching (over a minute)."""
+    outcome, detail = queue_start(project, task_id)
+    line = None
+    with State() as st:
+        for p in list(st.data["pending"]):
+            if p["taskId"] != task_id or p["old"] != old:
+                continue
+            if outcome == "busy":
+                if p.get("waiting") != detail:  # log once per reason, not per scan
+                    line = f"\"{title}\" is waiting to start ({detail}); will retry"
+                p["waiting"] = detail
+                continue
+            if outcome == "failed":
+                p["failures"] = p.get("failures", 0) + 1
+                if p["failures"] < MAX_START_FAILURES:
+                    line = f"could not start \"{title}\" ({detail}); will retry"
+                    continue
+            for k in ("retry", "waiting", "failures"):
+                p.pop(k, None)
+            p["since"] = time.time()  # the takeover note gets its own full wait
+            if outcome == "unknown":
+                st.data["pending"].remove(p)
+                line = f"\"{title}\" is no longer in the queue; dropped it"
+            elif outcome != "failed":
+                line = f"\"{title}\" was started by the queue"
+    if outcome == "failed" and line is None:
+        line = f"could not start \"{title}\" after {MAX_START_FAILURES} attempts ({detail}); needs you: press Start in the queue"
+        notify(line)
+    if line:
+        log(line)
+
+
+def retry_queue_starts():
+    """Start requeued tasks that could not start when they were handed over."""
+    with State() as st:
+        waiting = [dict(p) for p in st.data["pending"] if p.get("retry")]
+    for p in waiting:
+        status = jsonout([HERDR_TASK, "queue", "status", "--project", p["retry"]])
+        if not status or status.get("ok") is False:
+            continue  # tracker unreachable; next scan
+        if status.get("mode") == "auto":
+            start_pending(p["taskId"], p["old"], p["retry"], p.get("title"))
+            continue
+        # queue start switches the project to auto, so it must not be called
+        # once the user chose manual. (A switch between this check and the
+        # start can't be detected from here.)
+        with State() as st:
+            for x in st.data["pending"]:
+                if x["taskId"] == p["taskId"] and x["old"] == p["old"]:
+                    x.pop("retry", None)
+        log(f"\"{p.get('title')}\" stays queued: the project is in manual mode; press Start")
 
 
 def handover_key(t, qmap):
@@ -452,12 +536,15 @@ def maintain(terms, qmap):
         elif not any(k.get("parent") == t["address"] for k in terms):
             sh([HC, "kill", t["address"]])
             log(f"{label_of(t)}: its agents finished; closed it")
+    retry_queue_starts()
     old_by_addr = {t["address"]: t for t in terms}
     with State() as st:
         keep = []
         for p in st.data["pending"]:
             if time.time() - p.get("since", 0) > 86400:
-                log(f"gave up waiting for the queue to relaunch \"{p.get('title')}\"")
+                msg = f"gave up waiting for the queue to relaunch \"{p.get('title')}\"; needs you"
+                log(msg)
+                notify(msg)
                 continue
             new = next((a for a, q in qmap.items() if q["taskId"] == p["taskId"] and a != p["old"]), None)
             nt = next((x for x in terms if x["address"] == new), None)
