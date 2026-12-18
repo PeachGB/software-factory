@@ -184,13 +184,17 @@ fi
 g checkout -q --no-overwrite-ignore "$INTEGRATION_BRANCH" \
   || die "cannot check out $INTEGRATION_BRANCH in this worktree (uncommitted or ignored local changes?)"
 
-merge_out=""
-if ! merge_out="$(g merge --ff "refs/heads/$branch" 2>&1)"; then
+# Merge output goes to a file, not a command substitution: a hook that
+# backgrounds a process without redirecting output would otherwise make
+# factory-commit wait for it while holding the lock.
+merge_out_file="$(mktemp)"
+if ! g merge --ff "refs/heads/$branch" >"$merge_out_file" 2>&1; then
   conflicts="$(g diff --name-only --diff-filter=U || true)"
   g merge --abort 2>/dev/null || true
   g checkout -q --no-overwrite-ignore "$branch" 2>/dev/null \
     || die "the merge into $INTEGRATION_BRANCH conflicted, and returning to $branch failed: the worktree is on $INTEGRATION_BRANCH with the merge aborted. Run: git checkout $branch"
-  printf '%s\n' "$merge_out" >&2
+  cat "$merge_out_file" >&2
+  rm -f "$merge_out_file"
   if [ -n "$conflicts" ]; then
     echo "factory-commit: merge into $INTEGRATION_BRANCH conflicted; merge aborted, back on $branch." >&2
     echo "Conflicted files:" >&2
@@ -201,6 +205,7 @@ if ! merge_out="$(g merge --ff "refs/heads/$branch" 2>&1)"; then
   fi
   die "merge into $INTEGRATION_BRANCH failed; the worktree is back on $branch"
 fi
+rm -f "$merge_out_file"
 g checkout -q --no-overwrite-ignore "$branch" \
   || die "integrated into $INTEGRATION_BRANCH, but the worktree is still on it. Run: git checkout $branch — then factory-worktree done <slug> when finished"
 echo "factory-commit: integrated $branch into $INTEGRATION_BRANCH ($(g rev-parse --short "refs/heads/$INTEGRATION_BRANCH")); back on $branch"

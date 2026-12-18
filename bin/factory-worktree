@@ -159,12 +159,20 @@ in_use() {
 # characters become spaces; it is never empty) so a tab or an empty subject
 # cannot shift the columns.
 wt_info() {
-  local repo="$1" wt="$2" slug branch dirty subject integ inuse rc
+  local repo="$1" wt="$2" slug branch dirty dout subject integ inuse rc
   slug="$(basename "$wt")"
   branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
   if [ -z "$branch" ]; then branch="(none)"; fi
-  dirty="$(git -C "$wt" -c status.showUntrackedFiles=all status --porcelain 2>/dev/null | wc -l)"
-  dirty="${dirty//[[:space:]]/}"
+  dirty="?"
+  if dout="$(git -C "$wt" -c status.showUntrackedFiles=all status --porcelain 2>/dev/null)"; then
+    if [ -z "$dout" ]; then
+      dirty=0
+    else
+      dirty="$(printf '%s\n' "$dout" | wc -l)"
+      dirty="${dirty//[[:space:]]/}"
+    fi
+  fi
+  # (a failed git status leaves dirty="?" — callers treat that as not-removable)
   subject="$(git -C "$wt" log -1 --format=%s 2>/dev/null | tr '\000-\037' ' ' || true)"
   subject="${subject#"${subject%%[![:space:]]*}"}"
   subject="${subject%"${subject##*[![:space:]]}"}"
@@ -542,7 +550,7 @@ for line in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\n
     repo, slug, path, branch, dirty, subject, integ, inuse = (line.split("\t") + [""] * 8)[:8]
     rows.append({
         "repo": repo, "slug": slug, "path": path, "branch": branch,
-        "dirty": int(dirty or 0), "subject": subject,
+        "dirty": None if dirty == "?" else int(dirty or 0), "subject": subject,
         "integrated": integ == "yes",
         "in_use": None if inuse == "?" else inuse == "yes",
     })

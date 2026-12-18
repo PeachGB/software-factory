@@ -334,10 +334,24 @@ git -C "$repo" config --unset status.showUntrackedFiles
 (cd "$repo" && factory-worktree done g5 --delete-ignored) >/dev/null 2>&1 \
   && ok_t "g5 cleaned up" || bad_t "g5 cleanup"
 
-if [ -z "$(git -C "$repo" config branch.factory/g4.remote)" ] \
+# no upstream tracking, tested where it can actually happen: a repo whose
+# default branch exists only as origin/main (the base-ref fallback path)
+git init --bare -q "$tmp/origin.git"
+git -C "$repo" push -q "$tmp/origin.git" main
+repo3="$tmp/repo3"
+git init -q -b trunk "$repo3"
+git -C "$repo3" config user.email test@example.com
+git -C "$repo3" config user.name "Test"
+git -C "$repo3" commit -q --allow-empty -m "base 3"
+git -C "$repo3" remote add origin "$tmp/origin.git"
+git -C "$repo3" fetch -q origin
+git -C "$repo3" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+(cd "$repo3" && factory-worktree new g9) >/dev/null
+if [ -z "$(git -C "$repo3" config branch.factory/g9.remote)" ] \
    && [ -z "$(git -C "$repo" config branch.dev.remote)" ]; then
-  ok_t "no upstream tracking on task or integration branches"
+  ok_t "no upstream tracking on task or integration branches (origin-only default branch)"
 else bad_t "upstream tracking leaked onto a branch"; fi
+(cd "$repo3" && factory-worktree done g9 --force) >/dev/null 2>&1 && ok_t "g9 cleaned up" || bad_t "g9 cleanup"
 
 # a second, differently-named repo: status --json scope + the post-prompt recheck
 repo2="$tmp/repo2"
@@ -375,6 +389,20 @@ else bad_t "post-prompt in-use recheck: $out"; fi
 cp "$tmp/bin/hc.bak" "$tmp/bin/hc"
 rm -f "$tmp/hc.count"
 (cd "$repo2" && factory-worktree done g7) >/dev/null 2>&1 && ok_t "g7 cleaned up" || bad_t "g7 cleanup"
+
+# a worktree whose git status fails must never be offered, and must not end the
+# listing (its index is removed to corrupt it)
+(cd "$repo" && factory-worktree new g8) >/dev/null
+w8="$WT/repo/g8"
+printf 'not an index\n' > "$(git -C "$w8" rev-parse --git-path index)"
+out="$(cd "$repo" && factory-worktree prune --dry-run 2>/dev/null)"
+if ! grep -qF -- "would remove: $w8" <<<"$out"; then
+  ok_t "prune never offers a worktree whose git status fails"
+else bad_t "offered a worktree with a broken index"; fi
+out="$(cd "$repo" && factory-worktree list --json 2>/dev/null)"
+if python3 -I -c 'import json,sys; rows = json.load(sys.stdin); r = [x for x in rows if x["slug"] == "g8"]; sys.exit(0 if r and r[0]["dirty"] is None else 1)' <<<"$out"; then
+  ok_t "list --json survives a broken worktree (dirty null), listing continues"
+else bad_t "list --json with a broken worktree"; fi
 
 # --- concurrent factory-commits serialize on the repository lock -------------
 (cd "$repo" && factory-worktree new p1) >/dev/null

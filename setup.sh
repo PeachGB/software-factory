@@ -185,7 +185,10 @@ fi
 if [[ " $COMPONENTS " == *" workflow "* ]]; then
   old_branch="$INTEGRATION_BRANCH"
   ask INTEGRATION_BRANCH "Branch that finished tasks integrate into (factory-commit merges into it)" "$INTEGRATION_BRANCH"
+  # a plain charset check (the value is written into sourced config and the
+  # scripts, so no shell metacharacters) plus git's own branch-name rules
   if [ -z "$INTEGRATION_BRANCH" ] || [[ "$INTEGRATION_BRANCH" == -* ]] \
+     || [[ "$INTEGRATION_BRANCH" == *[!A-Za-z0-9._/-]* ]] \
      || ! git check-ref-format --branch "$INTEGRATION_BRANCH" >/dev/null 2>&1; then
     warn "invalid branch name; keeping $old_branch"
     INTEGRATION_BRANCH="$old_branch"
