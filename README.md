@@ -142,9 +142,10 @@ Requirements:
 - **From the shell:** `hc run --bg --cwd <repo> factory-lead "<goal>"`.
 - **From the Herdr task queue:** open Tasks, pick the project, click **Factory**
   once, then use Start for each task.
-- **Task workflow:** every factory task runs in its own worktree —
-  `factory-worktree new <slug>` … work … `factory-commit -m '<message>'`
-  (integrates into the dev branch) … `factory-worktree done <slug>`;
+- **Task workflow** (when the `workflow` component is installed): every factory
+  task runs in its own worktree — `factory-worktree new <slug>` … work …
+  `factory-commit -m '<message>'` (integrates into the integration branch,
+  `dev` by default) … `factory-worktree done <slug>`;
   `factory-status` shows them all.
 
 ## When Claude hits its limit mid-task

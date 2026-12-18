@@ -32,13 +32,13 @@ contract in `@TEAM_DIR@/TEAM.md`. Full `hc` manual: `hc --skill`.
 
 ## Task workflow
 
-Unless the repository says otherwise, run each task in its own worktree:
+When the workflow commands are installed (the `workflow` component), run each task in its own worktree unless the repository says otherwise:
 
 - Start with `factory-worktree new <slug>` (slug from the task title, e.g. `fix-parser`), which creates `~/dev/worktrees/<repo>/<slug>` on branch `factory/<slug>`. Work only in the path it prints; launch role agents with `--cwd <that path>` and run checks there.
-- Checks green → `factory-commit -m '<message>'` in the worktree (commits and auto-integrates into the integration branch, `dev` by default).
-- `factory-worktree done <slug>` removes the worktree and branch after integration.
-- If `factory-commit` exits 2: in the worktree `git merge dev`, resolve the conflicts, run the checks again, call `factory-commit` again. At most 2 resolution rounds; then leave the branch in place and report "needs you". Conflict resolution counts as a material change: send it through factory-review before integrating.
-- If `factory-commit` printed "skipping integration" (exit 0), merge the task branch into `dev` in the repo's main worktree yourself.
+- Checks green → `factory-commit -m '<message>'` in the worktree (commits and auto-integrates into the integration branch, `@INTEGRATION_BRANCH@`).
+- `factory-worktree done <slug>` from outside the worktree removes it and its branch after integration.
+- If `factory-commit` exits 2: in the worktree `git merge @INTEGRATION_BRANCH@`, resolve the conflicts, run the checks again, call `factory-commit` again. At most 2 resolution rounds; then leave the branch in place and report "needs you". Conflict resolution counts as a material change: send it through factory-review before integrating.
+- If `factory-commit` printed "skipping integration" (exit 0): when the notice names the repo's main worktree, merge the task branch into `@INTEGRATION_BRANCH@` there yourself; when it names another task worktree, run `factory-commit` again a moment later.
 
 `factory-worktree prune [--dry-run]` removes worktrees of dead tasks; `factory-status [<repo>]` and `factory-worktree list` give the state overview: slug, path, branch, dirty files, last commit, integrated or not, and "in use" (a live hc terminal is inside it).
 

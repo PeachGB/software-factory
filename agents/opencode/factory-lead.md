@@ -16,13 +16,13 @@ You are the software factory orchestrator. You receive one task (title and detai
 
 ## Task workflow
 
-Unless the repository's own instructions say otherwise, do every task in its own worktree this way, and only launch role agents with `--cwd` inside it.
+When the workflow commands are installed (the `workflow` component), do every task in its own worktree this way unless the repository's own instructions say otherwise, and only launch role agents with `--cwd` inside it.
 
 1. Start: `factory-worktree new <slug>` (slug from the task title, e.g. `fix-parser`). Work only in the path it prints; launch role agents with `--cwd <that path>` and run checks there.
-2. Checks green → `factory-commit -m '<message>'` in the worktree (commits and auto-integrates into the integration branch, `dev` by default).
-3. `factory-worktree done <slug>`.
-4. If factory-commit exits 2: in the worktree `git merge dev`, resolve the conflicts, run the checks again, call factory-commit again. At most 2 resolution rounds; then leave the branch in place and report "needs you". Conflict resolution counts as a material change: send it through factory-review before integrating.
-5. If factory-commit printed "skipping integration" (exit 0), merge the task branch into dev in the repo's main worktree yourself.
+2. Checks green → `factory-commit -m '<message>'` in the worktree (commits and auto-integrates into the integration branch, `@INTEGRATION_BRANCH@`).
+3. `factory-worktree done <slug>`, run from outside the worktree.
+4. If factory-commit exits 2: in the worktree `git merge @INTEGRATION_BRANCH@`, resolve the conflicts, run the checks again, call factory-commit again. At most 2 resolution rounds; then leave the branch in place and report "needs you". Conflict resolution counts as a material change: send it through factory-review before integrating.
+5. If factory-commit printed "skipping integration" (exit 0): when the notice names the repo's main worktree, merge the task branch into `@INTEGRATION_BRANCH@` there yourself; when it names another task worktree, run factory-commit again a moment later.
 
 ## Staying alive until the work is done (important)
 

@@ -4,11 +4,14 @@
 #                                          worktree on branch factory/<slug> from the
 #                                          repo's default branch; prints the path
 #   factory-worktree done <slug> [--force] remove the worktree and its branch after
-#                                          integration (--force: even if not integrated;
-#                                          uncommitted changes are never removed)
+#                                          integration. Refuses while uncommitted
+#                                          changes or non-build ignored files exist,
+#                                          or a live terminal works inside it;
+#                                          --force overrides (printing the branch tip)
 #   factory-worktree prune [--dry-run]     list (and offer to remove) worktrees of dead
-#                                          tasks: no live hc terminal is inside them and
-#                                          no uncommitted changes
+#                                          tasks: no live hc terminal is inside them,
+#                                          no uncommitted changes, no blocked ignored
+#                                          files, HEAD not dangling off a branch
 #   factory-worktree list [<repo>|all]     task worktrees of this repo (default) or of
 #                                          every repo under WORKTREE_BASE; this is what
 #                                          factory-status shows
@@ -23,9 +26,11 @@ INTEGRATION_BRANCH="${FACTORY_INTEGRATION_BRANCH:-}"
 [ -z "$INTEGRATION_BRANCH" ] && INTEGRATION_BRANCH="@INTEGRATION_BRANCH@"
 case "$INTEGRATION_BRANCH" in @*|"") INTEGRATION_BRANCH="dev" ;; esac
 HC="${FACTORY_HC:-hc}"
+# Canonical (symlink-resolved) base, so in-use comparisons match hc's cwds.
+if [ -d "$WORKTREE_BASE" ]; then WORKTREE_BASE="$(cd "$WORKTREE_BASE" && pwd -P)"; fi
 
 die() { echo "factory-worktree: $*" >&2; exit 1; }
-usage() { sed -n '2,15p' "$0"; exit 0; }
+usage() { awk 'NR > 1 && /^set -/ { exit } NR > 1 { print }' "$0"; exit 0; }
 
 # --- git helpers (run from the main worktree or from a task worktree) --------
 
@@ -47,6 +52,19 @@ default_branch_of() {
   return 1
 }
 
+# A usable ref for a branch name: the local branch, else origin/<branch>
+# (origin/HEAD can name a branch that was never fetched locally).
+base_ref_of() {
+  local wt="$1" db="$2"
+  if git -C "$wt" show-ref --verify --quiet "refs/heads/$db" 2>/dev/null; then
+    printf 'refs/heads/%s\n' "$db"
+  elif git -C "$wt" show-ref --verify --quiet "refs/remotes/origin/$db" 2>/dev/null; then
+    printf 'origin/%s\n' "$db"
+  else
+    return 1
+  fi
+}
+
 check_slug() {
   case "$1" in
     ""|.|..|-*|*[!A-Za-z0-9._-]*) die "invalid slug '$1' (use letters, digits and . _ -)" ;;
@@ -57,14 +75,24 @@ check_slug() {
 # --- scope: which repos/worktrees are we talking about -----------------------
 
 # Resolve a repo argument ("all", a name under WORKTREE_BASE, or a path into a
-# repo) to a repo name, or "all".
+# repo) to a repo name, or "all". The current repository's own name is allowed
+# even when it has no worktrees yet (an empty listing, not an error).
 resolve_repo() {
   local arg="$1" name
-  if [ "$arg" = all ] || [ -d "$WORKTREE_BASE/$arg" ]; then printf '%s\n' "$arg"; return 0; fi
+  if [ "$arg" = all ]; then printf 'all\n'; return 0; fi
+  case "$arg" in
+    /*) : ;;
+    ""|.|..|-*|*[!A-Za-z0-9._-]*) die "invalid repo name '$arg' (use a name under $WORKTREE_BASE or a path into a repo)" ;;
+  esac
+  if [ -d "$WORKTREE_BASE/$arg" ]; then printf '%s\n' "$arg"; return 0; fi
   if [ -d "$arg" ] && git -C "$arg" rev-parse --show-toplevel >/dev/null 2>&1; then
     name="$(repo_name_of "$(git -C "$arg" rev-parse --show-toplevel)")"
-    if [ -d "$WORKTREE_BASE/$name" ]; then printf '%s\n' "$name"; return 0; fi
-    die "repo '$name' has no worktrees under $WORKTREE_BASE"
+    printf '%s\n' "$name"
+    return 0
+  fi
+  if in_repo && [ "$arg" = "$(repo_name_of "$(git rev-parse --show-toplevel)")" ]; then
+    printf '%s\n' "$arg"
+    return 0
   fi
   die "no repo '$arg' under $WORKTREE_BASE"
 }
@@ -77,7 +105,9 @@ default_scope() {
 # --- live hc terminals -------------------------------------------------------
 
 # Live hc terminal working directories, one per line. Returns 1 when hc is
-# missing or its output is not JSON ("in use" is unknown then).
+# missing or its output is not JSON ("in use" is unknown then); also fails
+# closed on an unexpected shape (no terminals list, or a live terminal with
+# no cwd): better to skip a worktree than to remove one in use.
 live_cwds() {
   local out
   command -v "$HC" >/dev/null 2>&1 || return 1
@@ -88,9 +118,15 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(1)
-for t in d.get("terminals") or []:
-    if t.get("state") == "live" and t.get("cwd"):
-        print(t["cwd"])
+terms = d.get("terminals")
+if not isinstance(terms, list):
+    sys.exit(1)
+for t in terms:
+    if t.get("state") == "live":
+        cwd = t.get("cwd")
+        if not cwd:
+            sys.exit(1)
+        print(cwd)
 ' || return 1
 }
 
@@ -110,18 +146,23 @@ in_use() {
 
 # One TSV line per worktree: repo, slug, path, branch, dirty count, last commit
 # subject, integrated (yes/no), in use (yes/no/?). "integrated" = the worktree's
-# HEAD is part of INTEGRATION_BRANCH.
+# HEAD is part of INTEGRATION_BRANCH. The subject is sanitised (control
+# characters become spaces; it is never empty) so a tab or an empty subject
+# cannot shift the columns.
 wt_info() {
   local repo="$1" wt="$2" slug branch dirty subject integ inuse rc
   slug="$(basename "$wt")"
   branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
   if [ -z "$branch" ]; then branch="(none)"; fi
-  dirty="$(git -C "$wt" status --porcelain 2>/dev/null | wc -l)"
+  dirty="$(git -C "$wt" -c status.showUntrackedFiles=all status --porcelain 2>/dev/null | wc -l)"
   dirty="${dirty//[[:space:]]/}"
-  subject="$(git -C "$wt" log -1 --format=%s 2>/dev/null || true)"
+  subject="$(git -C "$wt" log -1 --format=%s 2>/dev/null | tr '\000-\037' ' ' || true)"
+  subject="${subject#"${subject%%[![:space:]]*}"}"
+  subject="${subject%"${subject##*[![:space:]]}"}"
+  if [ -z "$subject" ]; then subject="(no subject)"; fi
   integ=no
   if git -C "$wt" show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null \
-     && git -C "$wt" merge-base --is-ancestor HEAD "$INTEGRATION_BRANCH" 2>/dev/null; then
+     && git -C "$wt" merge-base --is-ancestor HEAD "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null; then
     integ=yes
   fi
   inuse="?"
@@ -135,13 +176,15 @@ wt_info() {
 }
 
 # For every slug directory under the repo(s): one wt_info line. Directories that
-# are not git worktrees are noted on stderr and skipped.
+# are not git worktrees are noted on stderr and skipped. When EXPECTED_MAIN is
+# set, worktrees belonging to a different repository that merely shares the
+# directory name are skipped with a note (two repos can have the same basename).
 each_wt() {
-  local repo="$1" r wt
+  local repo="$1" expected_main="${2:-}" r wt main
   if [ "$repo" = all ]; then
     for r in "$WORKTREE_BASE"/*/; do
       r="$(basename "$r")"
-      if [ -d "$WORKTREE_BASE/$r" ]; then each_wt "$r"; fi
+      if [ -d "$WORKTREE_BASE/$r" ]; then each_wt "$r" "$expected_main"; fi
     done
     return 0
   fi
@@ -152,6 +195,13 @@ each_wt() {
       echo "not a git worktree: $wt" >&2
       continue
     fi
+    if [ -n "$expected_main" ]; then
+      main="$(main_worktree_of "$wt")"
+      if [ "$main" != "$expected_main" ]; then
+        echo "skipping $wt (another repository shares the name '$repo')" >&2
+        continue
+      fi
+    fi
     wt_info "$repo" "$wt"
   done
 }
@@ -160,27 +210,44 @@ each_wt() {
 
 cmd_new() {
   if [ $# -ne 1 ]; then die "usage: factory-worktree new <slug>"; fi
-  local slug="$1" repo db wt
+  local slug="$1" repo db base wt top
   check_slug "$slug"
   in_repo || die "run this inside the repository (or one of its worktrees)"
-  repo="$(repo_name_of "$(git rev-parse --show-toplevel)")"
-  db="$(default_branch_of "$(git rev-parse --show-toplevel)")" \
+  top="$(git rev-parse --show-toplevel)"
+  repo="$(repo_name_of "$top")"
+  db="$(default_branch_of "$top")" \
     || die "cannot determine the default branch of $repo (origin/HEAD, main, master or trunk)"
+  base="$(base_ref_of "$top" "$db")" \
+    || die "the default branch '$db' of $repo is neither local nor on origin"
   wt="$WORKTREE_BASE/$repo/$slug"
   if [ -e "$wt" ]; then die "$wt already exists"; fi
   if git show-ref --verify --quiet "refs/heads/factory/$slug"; then
     die "branch factory/$slug already exists"
   fi
+  if git show-ref --verify --quiet "refs/tags/factory/$slug" 2>/dev/null; then
+    die "a tag named factory/$slug already exists; remove it first"
+  fi
   mkdir -p "$WORKTREE_BASE/$repo"
-  git worktree add -b "factory/$slug" "$wt" "$db" >/dev/null
+  git worktree add -b "factory/$slug" "$wt" "$base" >/dev/null
   printf '%s\n' "$wt"
 }
 
 find_worktree() {
-  local slug="$1" wt="" found=""
+  local slug="$1" wt="" found="" top repo
   if in_repo; then
-    wt="$WORKTREE_BASE/$(repo_name_of "$(git rev-parse --show-toplevel)")/$slug"
-    if [ -e "$wt" ]; then printf '%s\n' "$wt"; return 0; fi
+    # Inside a repository: only this repository's worktree, never another
+    # repository that happens to share the name.
+    top="$(git rev-parse --show-toplevel)"
+    repo="$(repo_name_of "$top")"
+    wt="$WORKTREE_BASE/$repo/$slug"
+    if [ -e "$wt" ]; then
+      if [ "$(main_worktree_of "$wt")" != "$(main_worktree_of "$top")" ]; then
+        die "$wt belongs to another repository that shares the name '$repo'"
+      fi
+      printf '%s\n' "$wt"
+      return 0
+    fi
+    die "no worktree for slug '$slug' in this repository under $WORKTREE_BASE"
   fi
   for wt in "$WORKTREE_BASE"/*/"$slug"; do
     if [ -e "$wt" ]; then
@@ -192,6 +259,16 @@ find_worktree() {
   done
   if [ -z "$found" ]; then die "no worktree for slug '$slug' under $WORKTREE_BASE"; fi
   printf '%s\n' "$found"
+}
+
+# Ignored files that done and prune refuse to delete: 'git worktree remove'
+# deletes them silently. Build output under well-known directories is allowed;
+# anything else (a .env, a local config) blocks removal.
+ignored_blocking() {
+  git -C "$1" status --porcelain --ignored=matching 2>/dev/null \
+    | sed -n 's/^!! //p' \
+    | grep -v -E '(^|/)(node_modules|target|dist|build|out|vendor|\.cache|\.venv|venv|\.tox|__pycache__|\.mypy_cache|\.pytest_cache|\.next|\.turbo)(/|$)' \
+    || true
 }
 
 cmd_done() {
@@ -207,28 +284,49 @@ cmd_done() {
   done
   if [ -z "$slug" ]; then die "usage: factory-worktree done <slug> [--force]"; fi
   check_slug "$slug"
-  local wt repo main branch="factory/$slug" integ hasbranch
+  local wt repo main branch="factory/$slug" integ hasbranch inuse rc ignored tip
   wt="$(find_worktree "$slug")"
   repo="$(repo_name_of "$wt")"
   main="$(main_worktree_of "$wt")"
   case "$PWD" in "$wt"|"$wt"/*)
     die "run this from outside the worktree (for example from $main)" ;;
   esac
-  if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
+  if [ -n "$(git -C "$wt" -c status.showUntrackedFiles=all status --porcelain 2>/dev/null)" ]; then
     die "$wt has uncommitted changes; commit or stash them first (factory-worktree never removes them)"
+  fi
+  ignored="$(ignored_blocking "$wt")"
+  if [ -n "$ignored" ]; then
+    if [ "$force" = 0 ]; then
+      echo "factory-worktree: $wt contains ignored files that 'git worktree remove' would delete:" >&2
+      head -n 5 <<<"$ignored" | while IFS= read -r f; do printf '  %s\n' "$f"; done >&2
+      die "commit or move them, or use --force to delete them with the worktree"
+    fi
+    echo "factory-worktree: warning: --force also deletes ignored files in $wt" >&2
+  fi
+  inuse="?"
+  if in_use "$wt"; then inuse=yes; else rc=$?; if [ "$rc" = 1 ]; then inuse=no; fi; fi
+  if [ "$inuse" = yes ]; then
+    if [ "$force" = 0 ]; then
+      die "a live hc terminal is working inside $wt; close it first or use --force"
+    fi
+    echo "factory-worktree: warning: a live hc terminal is inside $wt (--force)" >&2
+  elif [ "$inuse" = "?" ]; then
+    echo "factory-worktree: note: could not check for a terminal inside $wt (hc unavailable)" >&2
   fi
   hasbranch=yes
   if ! git -C "$wt" show-ref --verify --quiet "refs/heads/$branch" 2>/dev/null; then
     hasbranch=no
   fi
-  integ=no
-  if [ "$hasbranch" = yes ] \
-     && git -C "$wt" show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null \
-     && git -C "$wt" merge-base --is-ancestor "$branch" "$INTEGRATION_BRANCH" 2>/dev/null; then
-    integ=yes
+  # Integrated means both the branch and the worktree's HEAD (which may be
+  # detached or hold extra commits) are part of the integration branch.
+  integ=yes
+  if ! git -C "$wt" show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null \
+     || ! git -C "$wt" merge-base --is-ancestor "refs/heads/$branch" "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null \
+     || ! git -C "$wt" merge-base --is-ancestor HEAD "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null; then
+    integ=no
   fi
   if [ "$integ" = no ] && [ "$force" = 0 ]; then
-    die "branch $branch is not integrated into $INTEGRATION_BRANCH yet; run factory-commit in the worktree first, or use --force"
+    die "$branch or the worktree's HEAD is not integrated into $INTEGRATION_BRANCH yet; run factory-commit in the worktree first, or use --force"
   fi
   git -C "$main" worktree remove "$wt" >/dev/null
   if [ "$hasbranch" = no ]; then
@@ -240,7 +338,11 @@ cmd_done() {
       echo "factory-worktree: removed worktree $wt (branch $branch kept: still checked out somewhere?)"
     fi
   else
-    echo "factory-worktree: warning: $branch was not integrated into $INTEGRATION_BRANCH; its commits stay reachable via the reflog for a while" >&2
+    tip="$(git -C "$main" rev-parse --short "refs/heads/$branch" 2>/dev/null || true)"
+    echo "factory-worktree: warning: $branch was not integrated into $INTEGRATION_BRANCH" >&2
+    if [ -n "$tip" ]; then
+      echo "factory-worktree: its tip was $tip (not kept by any reflog); recover with: git branch $branch $tip" >&2
+    fi
     git -C "$main" branch -D "$branch" >/dev/null 2>&1 || true
     echo "factory-worktree: removed worktree $wt and branch $branch (--force)"
   fi
@@ -256,8 +358,13 @@ cmd_prune() {
     esac
     shift
   done
-  local scope repo slug wt branch dirty subject integ inuse reply main
-  scope="$(default_scope)"
+  local scope expected_main="" repo slug wt branch dirty subject integ inuse reply main ignored iu rc
+  if in_repo; then
+    scope="$(repo_name_of "$(git rev-parse --show-toplevel)")"
+    expected_main="$(main_worktree_of "$(git rev-parse --show-toplevel)")"
+  else
+    scope=all
+  fi
   # fd 3 feeds the loop, so the y/N prompt below reads the real stdin
   # (terminal or pipe), never the worktree list itself.
   while IFS=$'\t' read -r -u 3 repo slug wt branch dirty subject integ inuse; do
@@ -266,12 +373,22 @@ cmd_prune() {
       echo "in use:    $wt (a live hc terminal is inside it)"
       continue
     fi
-    if [ "$inuse" = "?" ]; then
-      echo "unchecked: $wt (hc unavailable: cannot tell whether it is in use)"
+    # fail closed: "?" or a corrupted row is never offered for removal
+    if [ "$inuse" != no ]; then
+      echo "unchecked: $wt (hc unavailable or unexpected output: cannot tell whether it is in use)"
       continue
     fi
     if [ "$dirty" != 0 ]; then
       echo "dirty:     $wt ($dirty uncommitted change(s); commit or stash first)"
+      continue
+    fi
+    if [ "$branch" = HEAD ] && [ -z "$(git -C "$wt" branch --contains HEAD 2>/dev/null)" ]; then
+      echo "dangling:  $wt (detached HEAD with commits on no branch); create a branch for them first"
+      continue
+    fi
+    ignored="$(ignored_blocking "$wt")"
+    if [ -n "$ignored" ]; then
+      echo "ignored:   $wt (contains ignored files 'git worktree remove' would delete; move them first)"
       continue
     fi
     if [ "$dry" = 1 ]; then
@@ -282,9 +399,22 @@ cmd_prune() {
     read -r -p "remove $wt (branch $branch)? [y/N] " reply || true
     case "$reply" in
       y|Y|yes|YES)
+        # The prompt may have waited a while: re-verify before removing.
+        iu="?"
+        if in_use "$wt"; then iu=yes; else rc=$?; if [ "$rc" = 1 ]; then iu=no; fi; fi
+        if [ "$iu" != no ]; then
+          echo "kept:      $wt (a terminal is in it now, or hc became unavailable)"
+          continue
+        fi
+        if [ -n "$(git -C "$wt" -c status.showUntrackedFiles=all status --porcelain 2>/dev/null)" ]; then
+          echo "kept:      $wt (it has uncommitted changes now)"
+          continue
+        fi
         main="$(main_worktree_of "$wt")"
         git -C "$main" worktree remove "$wt" >/dev/null
-        if [ "${branch#factory/}" != "$branch" ] && [ "$integ" = yes ]; then
+        if [ "${branch#factory/}" != "$branch" ] \
+           && git -C "$main" show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null \
+           && git -C "$main" merge-base --is-ancestor "refs/heads/$branch" "refs/heads/$INTEGRATION_BRANCH" 2>/dev/null; then
           if git -C "$main" branch -D "$branch" >/dev/null 2>&1; then
             echo "removed:   $wt (branch $branch)"
           else
@@ -299,7 +429,7 @@ cmd_prune() {
         echo "kept:      $wt"
         ;;
     esac
-  done 3< <(each_wt "$scope")
+  done 3< <(each_wt "$scope" "$expected_main")
 }
 
 print_table() {
@@ -321,19 +451,27 @@ print_table() {
 }
 
 cmd_list() {
-  local json=0 repo="" tsv
+  local json=0 repo="" explicit=0 expected_main="" tsv here
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1 ;;
       *)
-        if [ -z "$repo" ]; then repo="$1"; else die "usage: factory-worktree list [--json] [<repo>|all]"; fi
+        if [ -z "$repo" ]; then repo="$1"; explicit=1; else die "usage: factory-worktree list [--json] [<repo>|all]"; fi
         ;;
     esac
     shift
   done
   if [ -z "$repo" ]; then repo="$(default_scope)"; fi
-  if [ "$repo" != all ]; then repo="$(resolve_repo "$repo")"; fi
-  tsv="$(each_wt "$repo" 2>/dev/null || true)"
+  if [ "$repo" != all ] && [ "$explicit" = 1 ]; then repo="$(resolve_repo "$repo")"; fi
+  # Run inside a repository: list only this repository's worktrees, never
+  # another repository's that merely shares the directory name.
+  if [ "$repo" != all ] && in_repo; then
+    here="$(repo_name_of "$(git rev-parse --show-toplevel)")"
+    if [ "$repo" = "$here" ]; then
+      expected_main="$(main_worktree_of "$(git rev-parse --show-toplevel)")"
+    fi
+  fi
+  tsv="$(each_wt "$repo" "$expected_main" 2>/dev/null || true)"
   if [ "$json" = 1 ]; then
     printf '%s\n' "$tsv" | python3 -I -c '
 import json, sys

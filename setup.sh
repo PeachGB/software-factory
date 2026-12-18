@@ -186,7 +186,7 @@ if [[ " $COMPONENTS " == *" workflow "* ]]; then
   old_branch="$INTEGRATION_BRANCH"
   ask INTEGRATION_BRANCH "Branch that finished tasks integrate into (factory-commit merges into it)" "$INTEGRATION_BRANCH"
   case "$INTEGRATION_BRANCH" in
-    ""|*[!A-Za-z0-9._-]*) warn "invalid branch name; keeping $old_branch"; INTEGRATION_BRANCH="$old_branch" ;;
+    ""|-*|*[!A-Za-z0-9._-]*) warn "invalid branch name; keeping $old_branch"; INTEGRATION_BRANCH="$old_branch" ;;
   esac
 fi
 if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then

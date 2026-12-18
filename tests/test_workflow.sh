@@ -26,11 +26,14 @@ for s in factory-worktree factory-commit factory-status; do
 done
 export PATH="$tmp/bin:$PATH"
 
-# A fake hc: one live terminal inside the "busy" worktree, a finished one in
-# "dead" (finished must not count as in use).
+# A fake hc: it prints $tmp/hc.json, so tests can change which worktrees look
+# live. Initially one live terminal inside the "busy" worktree, a finished one
+# in "dead" (finished must not count as in use).
+printf '{"terminals":[{"address":"t1","state":"live","cwd":"%s"},{"address":"t2","state":"finished","cwd":"%s"}]}' \
+  "$WT/repo/busy" "$WT/repo/dead" > "$tmp/hc.json"
 cat > "$tmp/bin/hc" <<EOF
 #!/usr/bin/env bash
-echo '{"terminals":[{"address":"t1","state":"live","cwd":"$WT/repo/busy"},{"address":"t2","state":"finished","cwd":"$WT/repo/dead"}]}'
+cat "$tmp/hc.json"
 EOF
 chmod +x "$tmp/bin/hc"
 export FACTORY_HC="$tmp/bin/hc"
@@ -82,10 +85,14 @@ else bad_t "worktree dirty after commit"; fi
 
 # --- list / status ------------------------------------------------------------
 out="$(cd "$repo" && factory-worktree list)"
-for want in "fix-parser" "factory/fix-parser" "dirty:0" "integrated" "Add a.txt" "$w1"; do
+for want in "fix-parser" "factory/fix-parser" "dirty:0" "Add a.txt" "$w1"; do
   if grep -qF -- "$want" <<<"$out"; then ok_t "list shows: $want"
   else bad_t "list missing: $want"; fi
 done
+line="$(grep -E '^[[:space:]]*fix-parser[[:space:]]' <<<"$out" | head -n 1)"
+if grep -q 'integrated' <<<"$line" && ! grep -q 'not integrated' <<<"$line"; then
+  ok_t "list: fix-parser integrated (not 'not integrated')"
+else bad_t "list: integration state of fix-parser"; fi
 out="$(factory-status)"
 if grep -q '^repo:' <<<"$out" && grep -q 'fix-parser' <<<"$out"; then
   ok_t "factory-status groups by repo"
@@ -190,11 +197,103 @@ else bad_t "retry after skip failed: $out"; fi
 
 # --- status "in use" + safety when hc is unavailable --------------------------
 out="$(factory-status repo)"
-if grep -q 'busy' <<<"$out" && grep -q 'in use' <<<"$out"; then ok_t "status marks the in-use worktree"
+line="$(grep -E '^[[:space:]]*busy[[:space:]]' <<<"$out" | head -n 1)"
+if grep -q 'in use' <<<"$line" && ! grep -q 'in use ?' <<<"$line"; then
+  ok_t "status marks the in-use worktree (not 'in use ?')"
 else bad_t "status in-use marking"; fi
 out="$(cd "$repo" && FACTORY_HC=/nonexistent factory-worktree prune --dry-run 2>/dev/null)"
 if grep -qF -- "unchecked: $WT/repo/busy" <<<"$out"; then ok_t "prune is safe when hc is unavailable"
 else bad_t "hc-unavailable handling"; fi
+
+# --- guards: dirty, detached HEAD, ignored files, --force, '#' messages -------
+(cd "$repo" && factory-worktree new g1) >/dev/null
+w="$WT/repo/g1"
+(cd "$w" && echo u > u.txt)
+if (cd "$repo" && factory-worktree done g1) >/dev/null 2>&1; then
+  bad_t "done refuses on a dirty worktree"
+else ok_t "done refuses on a dirty worktree"; fi
+(cd "$w" && rm u.txt)
+
+(cd "$w" && echo d > d.txt && git add d.txt && git commit -q -m "detached work" && git checkout -q --detach HEAD)
+if (cd "$repo" && factory-worktree done g1) >/dev/null 2>&1; then
+  bad_t "done refuses on a detached unintegrated HEAD"
+else ok_t "done refuses on a detached unintegrated HEAD"; fi
+(cd "$w" && git checkout -q factory/g1)
+
+(cd "$w" && echo h > h.txt && git add h.txt && factory-commit -m '#123 fix the parser') >/dev/null 2>&1 \
+  || bad_t "factory-commit with a '#' message"
+if [ "$(git -C "$w" log -1 --format=%s)" = "#123 fix the parser" ]; then
+  ok_t "'#' message kept verbatim"
+else bad_t "'#' message became: $(git -C "$w" log -1 --format=%s)"; fi
+
+(cd "$w" && echo secret > .env && printf '.env\n' > .gitignore && git add .gitignore && git commit -q -m "ignore .env")
+if (cd "$repo" && factory-worktree done g1) >/dev/null 2>&1; then
+  bad_t "done refuses on a blocked ignored file (.env)"
+else ok_t "done refuses on a blocked ignored file (.env)"; fi
+out="$(cd "$repo" && factory-worktree prune --dry-run 2>/dev/null)"
+if grep -qF -- "ignored:   $w" <<<"$out"; then ok_t "prune flags the ignored-file worktree"
+else bad_t "prune ignored-file handling"; fi
+out="$(cd "$repo" && factory-worktree done g1 --force 2>&1)"
+if grep -qi 'recover with' <<<"$out"; then ok_t "--force prints a recovery hint"
+else bad_t "--force warning: $out"; fi
+if [ ! -e "$w" ]; then ok_t "--force removed the worktree"
+else bad_t "--force did not remove the worktree"; fi
+
+# a tab in a commit subject must not shift the columns of the in-use check
+(cd "$repo" && factory-worktree new g2) >/dev/null
+w2="$WT/repo/g2"
+(cd "$w2" && printf 'x\n' > x.txt && git add x.txt && git commit -q -m "$(printf 'subject with a tab\there')")
+printf '{"terminals":[{"address":"t9","state":"live","cwd":"%s"}]}' "$w2" > "$tmp/hc.json"
+out="$(cd "$repo" && factory-worktree prune --dry-run 2>/dev/null)"
+if grep -qF -- "would remove: $w2" <<<"$out"; then
+  bad_t "a tab in the subject must not defeat the in-use guard"
+else ok_t "in-use guard holds with a tab in the subject"; fi
+if grep -qF -- "in use:    $w2" <<<"$out"; then ok_t "g2 listed as in use"
+else bad_t "g2 not listed as in use"; fi
+out="$(cd "$repo" && factory-worktree list --json 2>/dev/null)"
+if python3 -I -c 'import json,sys; rows = json.load(sys.stdin); sys.exit(0 if isinstance(rows, list) and rows and "slug" in rows[0] else 1)' <<<"$out"; then
+  ok_t "list --json parses"
+else bad_t "list --json output"; fi
+# back to the normal picture: busy live, dead finished
+printf '{"terminals":[{"address":"t1","state":"live","cwd":"%s"},{"address":"t2","state":"finished","cwd":"%s"}]}' \
+  "$WT/repo/busy" "$WT/repo/dead" > "$tmp/hc.json"
+
+# a repository sharing the same name cannot remove another repo's worktree
+mkdir -p "$tmp/nest"
+repo_b="$tmp/nest/repo"
+git init -q -b main "$repo_b"
+git -C "$repo_b" config user.email test@example.com
+git -C "$repo_b" config user.name "Test"
+git -C "$repo_b" commit -q --allow-empty -m "base b"
+if (cd "$repo_b" && factory-worktree done g2 --force) >/dev/null 2>&1; then
+  bad_t "same-name repo: done should refuse"
+else
+  if [ -d "$w2" ]; then ok_t "same-name repo cannot remove another repo's worktree"
+  else bad_t "same-name repo removed another repo's worktree"; fi
+fi
+(cd "$w2" && factory-commit -m "integrate g2") >/dev/null 2>&1 \
+  && (cd "$repo" && factory-worktree done g2) >/dev/null \
+  && ok_t "g2 cleaned up" || bad_t "g2 cleanup"
+
+# --- concurrent factory-commits serialize on the repository lock -------------
+(cd "$repo" && factory-worktree new p1) >/dev/null
+(cd "$repo" && factory-worktree new p2) >/dev/null
+( cd "$WT/repo/p1" && echo p1 > p1.txt && factory-commit -m "parallel one" ) >"$tmp/p1.out" 2>&1 &
+pid1=$!
+( cd "$WT/repo/p2" && echo p2 > p2.txt && factory-commit -m "parallel two" ) >"$tmp/p2.out" 2>&1 &
+pid2=$!
+rc1=0; wait "$pid1" || rc1=$?
+rc2=0; wait "$pid2" || rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] \
+   && git -C "$repo" merge-base --is-ancestor factory/p1 refs/heads/dev \
+   && git -C "$repo" merge-base --is-ancestor factory/p2 refs/heads/dev; then
+  ok_t "concurrent factory-commits both integrate"
+else
+  bad_t "concurrent factory-commits (rc1=$rc1 rc2=$rc2)"
+  sed 's/^/    /' "$tmp/p1.out" "$tmp/p2.out" || true
+fi
+(cd "$repo" && factory-worktree done p1) >/dev/null && ok_t "p1 cleaned up" || bad_t "p1 cleanup"
+(cd "$repo" && factory-worktree done p2) >/dev/null && ok_t "p2 cleaned up" || bad_t "p2 cleanup"
 
 if [ "$fail" = 0 ]; then echo "workflow tests passed"; fi
 exit $fail
