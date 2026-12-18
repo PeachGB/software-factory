@@ -149,8 +149,10 @@ Requirements:
     stays open, so its agents don't die with it, until they finish. If it tries
     to resume after the reset, it's interrupted.
   - **Task-queue lead:** the task goes back to the front of the queue and the
-    queue relaunches it on OpenCode Go (in manual mode, when you press Start).
-    The new lead gets the takeover note.
+    watcher starts it again through the queue, on OpenCode Go. (The queue itself
+    only auto-launches after a *completed* run, so the watcher does this step.)
+    In manual mode it waits for your Start. The new lead gets the takeover note,
+    built when it is sent so it names the agents still running at that moment.
 - **Limits and notices.** It sends a desktop notification and logs to
   `~/.local/state/software-factory/watch.log`. It hands over at most
   `WATCH_MAX_HANDOVERS` times per task. With `WATCH_AUTO=0` it only notifies.
