@@ -149,11 +149,12 @@ declare -A DESC=(
   [commands]="/factory and /fallback slash commands (Claude + OpenCode)"
   [button]="Factory button in the Herdr task queue"
   [watcher]="watcher: moves roles to OpenCode Go when Claude hits its limit mid-task"
+  [workflow]="task worktrees + dev integration (factory-worktree / factory-commit / factory-status)"
 )
 chosen=""
 # A previous config.local from before KNOWN_COMPONENTS existed knew these:
 [ -f "$CONFIG_LOCAL" ] && [ -z "$KNOWN_COMPONENTS" ] && KNOWN_COMPONENTS="team templates launcher skill agents commands button"
-for c in team templates launcher skill agents commands button watcher; do
+for c in team templates launcher skill agents commands button watcher workflow; do
   def=n; [[ " $COMPONENTS " == *" $c "* ]] && def=y
   # a component added since the last setup: offer it (yes by default)
   if [ -n "$KNOWN_COMPONENTS" ] && [[ " $KNOWN_COMPONENTS " != *" $c "* ]] && [[ " $ALL_COMPONENTS " == *" $c "* ]]; then
@@ -180,6 +181,13 @@ if [[ " $COMPONENTS " == *" watcher "* ]]; then
   else
     WATCH_AUTO=0
   fi
+fi
+if [[ " $COMPONENTS " == *" workflow "* ]]; then
+  old_branch="$INTEGRATION_BRANCH"
+  ask INTEGRATION_BRANCH "Branch that finished tasks integrate into (factory-commit merges into it)" "$INTEGRATION_BRANCH"
+  case "$INTEGRATION_BRANCH" in
+    ""|*[!A-Za-z0-9._-]*) warn "invalid branch name; keeping $old_branch"; INTEGRATION_BRANCH="$old_branch" ;;
+  esac
 fi
 if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then
   warn "The Claude role templates start through factory-agent; adding the launcher too."
@@ -264,6 +272,8 @@ PRODUCT_MODEL="$PRODUCT_MODEL"; PRODUCT_NAME="$PRODUCT_NAME"
 DESIGN_MODEL="$DESIGN_MODEL"; DESIGN_NAME="$DESIGN_NAME"
 WATCH_AUTO=$WATCH_AUTO; WATCH_INTERVAL=$WATCH_INTERVAL; WATCH_IDLE_EXIT=$WATCH_IDLE_EXIT
 WATCH_MAX_HANDOVERS=$WATCH_MAX_HANDOVERS; WATCH_NOTIFY=$WATCH_NOTIFY
+WORKTREE_BASE="$(tilde_path "$WORKTREE_BASE")"
+INTEGRATION_BRANCH="$INTEGRATION_BRANCH"
 EOF
 )"
 tmp_config="$(mktemp)"
@@ -327,4 +337,7 @@ if [[ " $COMPONENTS " == *" watcher "* ]]; then
   echo "  - Watcher state: factory-watch status  |  log: factory-watch log"
 else
   echo "  - Force the fallback: factory-agent --mark-down $CLAUDE_MODEL (undo: --mark-up)"
+fi
+if [[ " $COMPONENTS " == *" workflow "* ]]; then
+  echo "  - Task workflow: factory-worktree new <slug> → work → factory-commit -m '...' → factory-worktree done <slug>"
 fi

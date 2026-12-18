@@ -20,6 +20,9 @@ templates  templates/factory-security.md          .config/herdr-core/templates/f
 templates  templates/factory-release.md           .config/herdr-core/templates/factory-release.md
 templates  templates/factory-review.md            .config/herdr-core/templates/factory-review.md
 launcher   bin/factory-agent                      .local/bin/factory-agent
+workflow   bin/factory-worktree                   .local/bin/factory-worktree
+workflow   bin/factory-commit                     .local/bin/factory-commit
+workflow   bin/factory-status                     .local/bin/factory-status
 skill      skills/factory/SKILL.md                .claude/skills/factory/SKILL.md
 agents     agents/claude/factory-lead.md          .claude/agents/factory-lead.md
 agents     agents/opencode/factory-lead.md        .config/opencode/agent/factory-lead.md

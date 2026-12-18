@@ -30,6 +30,18 @@ contract in `@TEAM_DIR@/TEAM.md`. Full `hc` manual: `hc --skill`.
 - For a large goal, prefer one `factory-lead`. For a small task, launch single roles
   yourself (e.g. build, then review) to save @CLAUDE_NAME@ usage.
 
+## Task workflow
+
+Unless the repository says otherwise, run each task in its own worktree:
+
+- Start with `factory-worktree new <slug>` (slug from the task title, e.g. `fix-parser`), which creates `~/dev/worktrees/<repo>/<slug>` on branch `factory/<slug>`. Work only in the path it prints; launch role agents with `--cwd <that path>` and run checks there.
+- Checks green → `factory-commit -m '<message>'` in the worktree (commits and auto-integrates into the integration branch, `dev` by default).
+- `factory-worktree done <slug>` removes the worktree and branch after integration.
+- If `factory-commit` exits 2: in the worktree `git merge dev`, resolve the conflicts, run the checks again, call `factory-commit` again. At most 2 resolution rounds; then leave the branch in place and report "needs you". Conflict resolution counts as a material change: send it through factory-review before integrating.
+- If `factory-commit` printed "skipping integration" (exit 0), merge the task branch into `dev` in the repo's main worktree yourself.
+
+`factory-worktree prune [--dry-run]` removes worktrees of dead tasks; `factory-status [<repo>]` and `factory-worktree list` give the state overview: slug, path, branch, dirty files, last commit, integrated or not, and "in use" (a live hc terminal is inside it).
+
 ## Claude fallback
 
 @CLAUDE_NAME@ roles start through `~/.local/bin/factory-agent`, which probes Claude first and
@@ -40,7 +52,7 @@ If a Claude role hits its usage limit mid-task, the watcher (`factory-watch`) mo
 it to OpenCode Go: it relaunches the role as `<name>-go` with a takeover note and
 tells its parent; a task-queue lead goes back to the queue and is relaunched on Go.
 If you are told a role was replaced, use the new terminal from then on. An agent
-that takes over must adopt the previous one's running agents (named in its note).
+that takes over must adopt the previous one's running agents (named in its note). It also continues in the task's worktree when one was left open (`factory-status` lists them).
 Manual fallback, e.g. when a role is stuck: `factory-watch fallback <name> --dry-run`,
 then `--yes` (`--all` for every Claude role; `--undo` to use Claude again for new
 launches). `factory-watch status` lists factory terminals. Tell the user when a

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# factory-status: every task worktree, per repo: slug, path, branch, dirty
+# files, last commit, whether it is integrated into the integration branch
+# (INTEGRATION_BRANCH, default dev), and whether a live hc terminal is working
+# inside it ("in use").
+#   factory-status [<repo>]   every repo under WORKTREE_BASE (default
+#                             ~/dev/worktrees) when no repo is given; <repo> is
+#                             a repo name there or a path into the repo
+# A thin wrapper over 'factory-worktree list'.
+set -euo pipefail
+WT="$(command -v factory-worktree 2>/dev/null)" \
+  || { echo "factory-status: factory-worktree not found on PATH" >&2; exit 1; }
+if [ $# -eq 0 ]; then
+  exec "$WT" list all
+fi
+exec "$WT" list "$@"

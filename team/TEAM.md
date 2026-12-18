@@ -67,8 +67,10 @@ Each role is an `hc` template named `factory-<role>` (lead, product, architect, 
 - `hc run --bg --name <name> --cwd <repo> factory-<role> "<task>"` starts one role directly.
 - In the Herdr task queue, the **Factory** button runs each task through `factory-lead`.
 
+Tasks run in their own worktrees: start with `factory-worktree new <slug>` (creates `~/dev/worktrees/<repo>/<slug>` on `factory/<slug>`), work only there, then `factory-commit -m '<message>'` (commits and integrates into the dev branch) and `factory-worktree done <slug>`. A conflict with dev (factory-commit exit 2) is resolved in the worktree and retried; after two rounds report "needs you". `factory-status` lists the task worktrees.
+
 `hc ls`, `hc read`, `hc send` and `hc wait` coordinate the agents; see `hc --help` and `hc --skill`.
 
-The reasoning roles run on Claude. If Claude is unavailable when a role starts, it starts on OpenCode Go instead. If Claude hits its usage limit mid-task, `factory-watch` hands the role over to OpenCode Go with a takeover note. An agent that takes over checks the repository state first and adopts any agents the previous one left running. `/fallback` (or `factory-watch fallback <name>`) does the same by hand.
+The reasoning roles run on Claude. If Claude is unavailable when a role starts, it starts on OpenCode Go instead. If Claude hits its usage limit mid-task, `factory-watch` hands the role over to OpenCode Go with a takeover note. An agent that takes over checks the repository state first and adopts any agents the previous one left running. It continues in the task's worktree when one was left open (`factory-status` lists them). `/fallback` (or `factory-watch fallback <name>`) does the same by hand.
 
 Agents still depend on their own capabilities and permissions; this document does not grant access or make them autonomous.

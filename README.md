@@ -33,6 +33,7 @@ their trade-offs; quality between models is not benchmarked here.
 | `team/` | `$TEAM_DIR` (default `~/software-factory`) | Operating contract (`TEAM.md`) and role descriptions |
 | `templates/` | `~/.config/herdr-core/templates/` | `hc` templates: one per role, with model and instructions |
 | `bin/factory-agent` | `~/.local/bin/` | Launcher: checks whether Claude is available, otherwise starts OpenCode with the fallback model |
+| `bin/factory-worktree`, `bin/factory-commit`, `bin/factory-status` | `~/.local/bin/` | Task workflow: per-task git worktrees under `~/dev/worktrees/<repo>/<slug>`, clean commits, integration into the dev branch |
 | `skills/factory/` | `~/.claude/skills/factory/` | Skill that teaches Claude Code and OpenCode how to use the team |
 | `agents/claude/`, `agents/opencode/` | `~/.claude/agents/`, `~/.config/opencode/agent/` | `factory-lead` as a launchable agent (used by the task queue) |
 | `commands/claude/`, `commands/opencode/` | `~/.claude/commands/`, `~/.config/opencode/commands/` | `/factory <goal>` and `/fallback` slash commands |
@@ -44,7 +45,7 @@ their trade-offs; quality between models is not benchmarked here.
 
 `scripts/manifest` is the single list of files and where each one is installed.
 Each file belongs to a component (`team`, `templates`, `launcher`, `skill`,
-`agents`, `commands`, `watcher`); the task queue button is the `button`
+`agents`, `commands`, `watcher`, `workflow`); the task queue button is the `button`
 component. Inside the repo, the home directory is written as `@HOME@`.
 
 ## Quick start
@@ -97,7 +98,8 @@ with, and only roles launched afterwards use the new files.
 - the OpenCode path;
 - the model for each role;
 - the watcher's settings (`WATCH_AUTO`, `WATCH_INTERVAL`, `WATCH_IDLE_EXIT`,
-  `WATCH_MAX_HANDOVERS`, `WATCH_NOTIFY`).
+  `WATCH_MAX_HANDOVERS`, `WATCH_NOTIFY`);
+- the task workflow's settings (`WORKTREE_BASE`, `INTEGRATION_BRANCH`);
 
 `config.local`, written by `setup.sh`, overrides them. You can also edit it by
 hand and run `make install`. Files in the repo use `@NAME@` placeholders (for
@@ -140,6 +142,10 @@ Requirements:
 - **From the shell:** `hc run --bg --cwd <repo> factory-lead "<goal>"`.
 - **From the Herdr task queue:** open Tasks, pick the project, click **Factory**
   once, then use Start for each task.
+- **Task workflow:** every factory task runs in its own worktree —
+  `factory-worktree new <slug>` … work … `factory-commit -m '<message>'`
+  (integrates into the dev branch) … `factory-worktree done <slug>`;
+  `factory-status` shows them all.
 
 ## When Claude hits its limit mid-task
 
@@ -205,7 +211,8 @@ model suggestions shown by setup, edit `models.json`.
 - the task-queue button script on a copy of `main.js`;
 - the privacy check (no user paths in the repo);
 - an install into a fake home;
-- the watcher tests (`python3 tests/test_watch.py`).
+- the watcher tests (`python3 tests/test_watch.py`);
+- the workflow tests (`tests/test_workflow.sh`, on a temporary git repo);
 
 The watcher tests drive `factory-watch` against fake `hc`, `herdr-task` and
 `factory-agent` (`tests/fakes/`), so they never touch real terminals, the queue

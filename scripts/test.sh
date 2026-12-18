@@ -3,7 +3,7 @@
 # button script run apply/check/remove on a temporary copy of the tasks mod.
 source "$(dirname "$0")/lib.sh"
 fail=0
-for f in "$REPO"/scripts/*.sh "$REPO"/setup.sh "$REPO"/bin/factory-agent; do
+for f in "$REPO"/scripts/*.sh "$REPO"/setup.sh "$REPO"/bin/factory-*; do
   bash -n "$f" || { echo "syntax error: $f"; fail=1; }
 done
 python3 -I -m py_compile "$REPO/herdr-tasks/factory-button.py" || fail=1
@@ -45,6 +45,8 @@ PY
 else
   echo "skip button test: $TASKS_MAIN not found"
 fi
+# --- workflow scripts on a temp repo -------------------------------------------
+bash "$REPO/tests/test_workflow.sh" || fail=1
 # --- No personal paths in the repo -------------------------------------------
 # Tracked and new (not ignored) files must not contain this machine's home,
 # user name or any /home/<user>/ or /Users/<user>/ path.
@@ -60,11 +62,16 @@ if [ -n "$leaks" ]; then echo "FAIL: personal paths/user names in the repo:"; ec
 # --- Install into a fake home with a custom team folder ------------------------
 fh="$(mktemp -d)"
 cfg="$fh/config.local"
-printf 'TEAM_DIR="~/work/team rules"\nCOMPONENTS="team templates launcher skill agents commands watcher"\n' > "$cfg"
+printf 'TEAM_DIR="~/work/team rules"\nCOMPONENTS="team templates launcher skill agents commands watcher workflow"\n' > "$cfg"
 if HOME="$fh" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$cfg" "$REPO/scripts/install.sh" >/dev/null; then
   [ -x "$fh/.local/bin/factory-watch" ] && [ -f "$fh/.config/systemd/user/software-factory-watch.service" ] \
     || { echo "FAIL: watcher not installed"; fail=1; }
   grep -q '^AUTO = setting("AUTO", "1", True)' "$fh/.local/bin/factory-watch" || { echo "FAIL: watcher settings not filled in"; fail=1; }
+  [ -x "$fh/.local/bin/factory-worktree" ] && [ -x "$fh/.local/bin/factory-commit" ] \
+    && [ -x "$fh/.local/bin/factory-status" ] \
+    || { echo "FAIL: workflow scripts not installed"; fail=1; }
+  grep -q "WORKTREE_BASE=\"$fh/dev/worktrees\"" "$fh/.local/bin/factory-worktree" \
+    || { echo "FAIL: workflow settings not filled in"; fail=1; }
   [ -f "$fh/work/team rules/TEAM.md" ] || { echo "FAIL: team files not in TEAM_DIR"; fail=1; }
   [ -e "$fh/software-factory" ] && { echo "FAIL: default team folder created"; fail=1; }
   grep -q 'Read ~/work/team rules/TEAM.md' "$fh/.config/herdr-core/templates/factory-build.md" \
@@ -108,7 +115,12 @@ grep -q 'LEAD_FALLBACK="opencode-go/kimi-k3.1-pro"' "$up/config.local" || { echo
 printf '' | HOME="$up/home" CONFIG_LOCAL="$up/none" "$REPO/setup.sh" update >/dev/null 2>&1 \
   && { echo "FAIL: update without config.local should refuse"; fail=1; }
 # model picker: pick 1, keep (Enter), invalid, custom id
-{ printf '\n%.0s' $(seq 1 9); printf 'n\n\n1\n\n9\nn\nopencode-go/mimo-v2.6-pro\ny\n'; } > "$up/answers"
+# a stub opencode in the fake home: the requirement check must not depend on
+# this machine's PATH (a real opencode is not on PATH everywhere)
+mkdir -p "$up/home/.opencode/bin"
+printf '#!/bin/sh\n' > "$up/home/.opencode/bin/opencode"
+chmod +x "$up/home/.opencode/bin/opencode"
+{ printf '\n%.0s' $(seq 1 11); printf 'n\n\n1\n\n9\nn\nopencode-go/mimo-v2.6-pro\ny\n'; } > "$up/answers"
 timeout 90 env HOME="$up/home" FACTORY_NO_SYSTEMD=1 CONFIG_LOCAL="$up/config.local" \
   TASKS_MAIN="$up/home/.config/herdr-app/mods/tasks/main.js" "$REPO/setup.sh" < "$up/answers" >/dev/null 2>&1
 cfg="$(cat "$up/config.local")"

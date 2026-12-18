@@ -2,8 +2,8 @@
 # which writes your choices to config.local (gitignored). config.local overrides
 # anything here. Values may use $HOME.
 
-# Parts to install (any of: team templates launcher skill agents commands button watcher)
-COMPONENTS="team templates launcher skill agents commands button watcher"
+# Parts to install (any of: team templates launcher skill agents commands button watcher workflow)
+COMPONENTS="team templates launcher skill agents commands button watcher workflow"
 
 # Where the team rules (TEAM.md + role docs) are installed. Every template,
 # role, skill and agent points here.
@@ -37,3 +37,9 @@ WATCH_INTERVAL=60         # seconds between checks (it also wakes on terminal ch
 WATCH_IDLE_EXIT=600       # stop after this many seconds with nothing to watch
 WATCH_MAX_HANDOVERS=2     # per task; after that it notifies instead
 WATCH_NOTIFY=1            # desktop notifications
+
+# Task workflow (factory-worktree / factory-commit / factory-status): per-task
+# git worktrees under WORKTREE_BASE/<repo>/<slug>; factory-commit merges
+# finished work into INTEGRATION_BRANCH.
+WORKTREE_BASE="$HOME/dev/worktrees"
+INTEGRATION_BRANCH="dev"
