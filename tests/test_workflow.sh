@@ -5,6 +5,12 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Hermetic: never inherit factory or git environment from the caller (a hook,
+# an agent shell) — everything happens inside the mktemp dir below.
+unset FACTORY_WORKTREE_BASE FACTORY_INTEGRATION_BRANCH
+unset $(git rev-parse --local-env-vars 2>/dev/null) 2>/dev/null || true
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 fail=0
 ok_t() { printf 'ok   %s\n' "$*"; }
 bad_t() { printf 'FAIL %s\n' "$*"; fail=1; }
