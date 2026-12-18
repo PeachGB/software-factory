@@ -67,7 +67,7 @@ Each role is an `hc` template named `factory-<role>` (lead, product, architect, 
 - `hc run --bg --name <name> --cwd <repo> factory-<role> "<task>"` starts one role directly.
 - In the Herdr task queue, the **Factory** button runs each task through `factory-lead`.
 
-Tasks run in their own worktrees (when the workflow component is installed): start with `factory-worktree new <slug>` (creates `~/dev/worktrees/<repo>/<slug>` on `factory/<slug>`), work only there, then `factory-commit -m '<message>'` (commits and integrates into the `@INTEGRATION_BRANCH@` branch) and `factory-worktree done <slug>`. A conflict with that branch (factory-commit exit 2) is resolved in the worktree and retried; after two rounds report "needs you". `factory-status` lists the task worktrees.
+Tasks run in their own worktrees (when the workflow component is installed): start with `factory-worktree new <slug>` (creates `~/dev/worktrees/<repo>/<slug>` on `factory/<slug>`), work only there, then `factory-commit -m '<message>'` (commits and integrates into the `@INTEGRATION_BRANCH@` branch) and `factory-worktree done <slug>`. A conflict with that branch (factory-commit exit 2) is resolved in the worktree and retried — the resolution counts as a material change, so factory-review it before integrating; after two rounds report "needs you". `factory-status` lists the task worktrees.
 
 `hc ls`, `hc read`, `hc send` and `hc wait` coordinate the agents; see `hc --help` and `hc --skill`.
 

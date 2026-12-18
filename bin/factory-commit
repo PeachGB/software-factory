@@ -39,21 +39,26 @@ default_branch_of() {
   return 1
 }
 
-# Strip agent signatures: Co-Authored-By lines, "Generated with Claude /
-# OpenCode / Anthropic" lines (with or without a leading emoji), and lines that
-# are only emoji/symbols (no letters in any script, no digits). Markdown lines
-# like '---', '```' or '#123 fix' are kept.
+# Strip agent signatures: Co-Authored-By lines (with or without a leading
+# emoji), "Generated with Claude / OpenCode / Anthropic" lines including the
+# real "Generated with [Claude Code](https://...)" form, and lines that are
+# only emoji/symbols (no letters in any script, no digits). Markdown lines
+# like '---', '```' or '#123 fix' are kept. Byte-safe: invalid UTF-8 in the
+# message round-trips unchanged.
 clean_message() {
   printf '%s\n' "$1" | python3 -I -c '
 import re, sys
-drop_ca = re.compile(r"^\s*co-authored-by:", re.I)
-drop_gw = re.compile(r"^[^A-Za-z0-9]*generated with (?:claude|opencode|anthropic)", re.I)
-for line in sys.stdin.read().splitlines():
+data = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+drop_ca = re.compile(r"^[^A-Za-z0-9]*co-authored-by:", re.I)
+drop_gw = re.compile(r"^[^A-Za-z0-9]*generated with \[?(?:claude|opencode|anthropic)", re.I)
+out = []
+for line in data.split("\n"):
     if drop_ca.search(line) or drop_gw.search(line):
         continue
     if not re.search(r"\w", line) and any(ord(c) > 127 for c in line):
         continue
-    sys.stdout.write(line + "\n")
+    out.append(line)
+sys.stdout.buffer.write("\n".join(out).encode("utf-8", "surrogateescape"))
 '
 }
 
@@ -86,15 +91,18 @@ if [ -n "$(git ls-files --unmerged)" ]; then
   die "the worktree has unresolved conflicts; resolve and stage them first (git status)"
 fi
 
+# Validate the message before staging anything, so a refused message does not
+# leave the user's changes staged.
+clean="$(clean_message "$msg")"
+if [ -z "$clean" ]; then
+  die "the message is empty after cleaning (nothing but a signature?)"
+fi
+
 git add -A
 committed=0
 if git diff --cached --quiet && [ -z "$(git rev-parse -q --verify MERGE_HEAD)" ]; then
   echo "factory-commit: nothing to commit; integrating $branch"
 else
-  clean="$(clean_message "$msg")"
-  if [ -z "$clean" ]; then
-    die "the message is empty after cleaning (nothing but a signature?)"
-  fi
   echo "factory-commit: committing on $branch:"
   git diff --cached --name-only | while IFS= read -r f; do printf '  %s\n' "$f"; done
   git commit --cleanup=whitespace -m "$clean" >/dev/null
@@ -115,13 +123,17 @@ fi
 # --- integration -------------------------------------------------------------
 
 # One integration at a time per repository: parallel task worktrees must not
-# race on the integration branch (checkout, merge, checkout back).
+# race on the integration branch (checkout, merge, checkout back). Git (and
+# anything it starts, like hooks) must not inherit the lock fd, or a lingering
+# hook child would hold the lock after factory-commit exits: g() closes fd 9
+# for every git call made while the lock is held.
 command -v flock >/dev/null 2>&1 || die "flock is not available (needed to serialize integrations)"
 lock_path="$(git rev-parse --path-format=absolute --git-common-dir)/factory-commit.lock"
 exec 9>"$lock_path"
 if ! flock -w 300 9; then
   die "another factory-commit is integrating into $INTEGRATION_BRANCH in this repository (waited 5 minutes); run factory-commit again when it is done"
 fi
+g() { git "$@" 9>&-; }
 
 # Guardrail: is the integration branch checked out in another worktree?
 holder=""
@@ -132,7 +144,7 @@ while read -r key rest; do
   elif [ "$key" = branch ] && [ "$rest" = "refs/heads/$INTEGRATION_BRANCH" ]; then
     holder="$cur"
   fi
-done < <(git worktree list --porcelain)
+done < <(g worktree list --porcelain)
 if [ -n "$holder" ] && [ ! -d "$holder" ]; then
   echo "factory-commit: note: $holder, which holds $INTEGRATION_BRANCH, no longer exists; run 'git worktree prune' in the repo and retry" >&2
   holder=""
@@ -150,33 +162,33 @@ if [ -n "$holder" ]; then
 fi
 
 # A tag shadowing a branch name would confuse branch resolution.
-if git show-ref --verify --quiet "refs/tags/$INTEGRATION_BRANCH" 2>/dev/null; then
+if g show-ref --verify --quiet "refs/tags/$INTEGRATION_BRANCH" 2>/dev/null; then
   die "a tag named $INTEGRATION_BRANCH exists; delete it first (it shadows the branch)"
 fi
-if git show-ref --verify --quiet "refs/tags/$branch" 2>/dev/null; then
+if g show-ref --verify --quiet "refs/tags/$branch" 2>/dev/null; then
   die "a tag named $branch exists; delete it first (it shadows the branch)"
 fi
 
-if ! git show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH"; then
+if ! g show-ref --verify --quiet "refs/heads/$INTEGRATION_BRANCH"; then
   db="$(default_branch_of "$top")" \
     || die "cannot determine the default branch to create $INTEGRATION_BRANCH from"
-  if git show-ref --verify --quiet "refs/heads/$db" 2>/dev/null; then
-    git branch "$INTEGRATION_BRANCH" "refs/heads/$db"
-  elif git show-ref --verify --quiet "refs/remotes/origin/$db" 2>/dev/null; then
-    git branch "$INTEGRATION_BRANCH" "origin/$db"
+  if g show-ref --verify --quiet "refs/heads/$db" 2>/dev/null; then
+    g branch --no-track "$INTEGRATION_BRANCH" "refs/heads/$db"
+  elif g show-ref --verify --quiet "refs/remotes/origin/$db" 2>/dev/null; then
+    g branch --no-track "$INTEGRATION_BRANCH" "origin/$db"
   else
     die "the default branch '$db' is neither local nor on origin; cannot create $INTEGRATION_BRANCH from it"
   fi
   echo "factory-commit: created branch $INTEGRATION_BRANCH from $db"
 fi
-git checkout -q --no-overwrite-ignore "$INTEGRATION_BRANCH" \
+g checkout -q --no-overwrite-ignore "$INTEGRATION_BRANCH" \
   || die "cannot check out $INTEGRATION_BRANCH in this worktree (uncommitted or ignored local changes?)"
 
 merge_out=""
-if ! merge_out="$(git merge --ff "refs/heads/$branch" 2>&1)"; then
-  conflicts="$(git diff --name-only --diff-filter=U || true)"
-  git merge --abort 2>/dev/null || true
-  git checkout -q --no-overwrite-ignore "$branch" 2>/dev/null \
+if ! merge_out="$(g merge --ff "refs/heads/$branch" 2>&1)"; then
+  conflicts="$(g diff --name-only --diff-filter=U || true)"
+  g merge --abort 2>/dev/null || true
+  g checkout -q --no-overwrite-ignore "$branch" 2>/dev/null \
     || die "the merge into $INTEGRATION_BRANCH conflicted, and returning to $branch failed: the worktree is on $INTEGRATION_BRANCH with the merge aborted. Run: git checkout $branch"
   printf '%s\n' "$merge_out" >&2
   if [ -n "$conflicts" ]; then
@@ -189,6 +201,6 @@ if ! merge_out="$(git merge --ff "refs/heads/$branch" 2>&1)"; then
   fi
   die "merge into $INTEGRATION_BRANCH failed; the worktree is back on $branch"
 fi
-git checkout -q --no-overwrite-ignore "$branch" \
+g checkout -q --no-overwrite-ignore "$branch" \
   || die "integrated into $INTEGRATION_BRANCH, but the worktree is still on it. Run: git checkout $branch — then factory-worktree done <slug> when finished"
-echo "factory-commit: integrated $branch into $INTEGRATION_BRANCH ($(git rev-parse --short "refs/heads/$INTEGRATION_BRANCH")); back on $branch"
+echo "factory-commit: integrated $branch into $INTEGRATION_BRANCH ($(g rev-parse --short "refs/heads/$INTEGRATION_BRANCH")); back on $branch"

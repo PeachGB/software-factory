@@ -33,7 +33,7 @@ their trade-offs; quality between models is not benchmarked here.
 | `team/` | `$TEAM_DIR` (default `~/software-factory`) | Operating contract (`TEAM.md`) and role descriptions |
 | `templates/` | `~/.config/herdr-core/templates/` | `hc` templates: one per role, with model and instructions |
 | `bin/factory-agent` | `~/.local/bin/` | Launcher: checks whether Claude is available, otherwise starts OpenCode with the fallback model |
-| `bin/factory-worktree`, `bin/factory-commit`, `bin/factory-status` | `~/.local/bin/` | Task workflow: per-task git worktrees under `~/dev/worktrees/<repo>/<slug>`, clean commits, integration into the dev branch |
+| `bin/factory-worktree`, `bin/factory-commit`, `bin/factory-status` | `~/.local/bin/` | Task workflow: per-task git worktrees under `~/dev/worktrees/<repo>/<slug>`, clean commits, integration into the integration branch |
 | `skills/factory/` | `~/.claude/skills/factory/` | Skill that teaches Claude Code and OpenCode how to use the team |
 | `agents/claude/`, `agents/opencode/` | `~/.claude/agents/`, `~/.config/opencode/agent/` | `factory-lead` as a launchable agent (used by the task queue) |
 | `commands/claude/`, `commands/opencode/` | `~/.claude/commands/`, `~/.config/opencode/commands/` | `/factory <goal>` and `/fallback` slash commands |

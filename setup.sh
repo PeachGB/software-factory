@@ -185,9 +185,11 @@ fi
 if [[ " $COMPONENTS " == *" workflow "* ]]; then
   old_branch="$INTEGRATION_BRANCH"
   ask INTEGRATION_BRANCH "Branch that finished tasks integrate into (factory-commit merges into it)" "$INTEGRATION_BRANCH"
-  case "$INTEGRATION_BRANCH" in
-    ""|-*|*[!A-Za-z0-9._-]*) warn "invalid branch name; keeping $old_branch"; INTEGRATION_BRANCH="$old_branch" ;;
-  esac
+  if [ -z "$INTEGRATION_BRANCH" ] || [[ "$INTEGRATION_BRANCH" == -* ]] \
+     || ! git check-ref-format --branch "$INTEGRATION_BRANCH" >/dev/null 2>&1; then
+    warn "invalid branch name; keeping $old_branch"
+    INTEGRATION_BRANCH="$old_branch"
+  fi
 fi
 if [[ " $COMPONENTS " == *" templates "* && " $COMPONENTS " != *" launcher "* ]]; then
   warn "The Claude role templates start through factory-agent; adding the launcher too."

@@ -281,6 +281,101 @@ fi
   && (cd "$repo" && factory-worktree done g2) >/dev/null \
   && ok_t "g2 cleaned up" || bad_t "g2 cleanup"
 
+# --- round 3 guards: dangling prune, real signatures, --delete-ignored -------
+(cd "$repo" && factory-worktree new g3) >/dev/null
+w3="$WT/repo/g3"
+(cd "$w3" && echo d > d3.txt && git add d3.txt && git commit -q -m "detached only" \
+  && git checkout -q --detach HEAD && echo d2 > d3b.txt && git add d3b.txt && git commit -q -m "only on detached head")
+out="$(cd "$repo" && factory-worktree prune --dry-run 2>/dev/null)"
+if grep -qF -- "dangling:  $w3" <<<"$out" && ! grep -qF -- "would remove: $w3" <<<"$out"; then
+  ok_t "prune flags a dangling detached HEAD and does not offer it"
+else bad_t "prune dangling handling"; fi
+out="$(printf 'y\n' | (cd "$repo" && factory-worktree prune) 2>/dev/null)"
+if grep -qF -- "dangling:  $w3" <<<"$out" && [ -d "$w3" ]; then
+  ok_t "prune keeps the dangling worktree on y"
+else bad_t "prune removed or ignored the dangling worktree"; fi
+out="$(cd "$repo" && factory-worktree done g3 --force 2>&1)"
+if grep -q 'rescue-g3' <<<"$out" && grep -q 'recover with' <<<"$out"; then
+  ok_t "--force prints HEAD and branch recovery hints for a detached worktree"
+else bad_t "--force detached hint: $out"; fi
+[ ! -e "$w3" ] && ok_t "--force removed the dangling worktree" || bad_t "g3 still there"
+
+(cd "$repo" && factory-worktree new g4) >/dev/null
+w4="$WT/repo/g4"
+(cd "$w4" && echo local > .env && printf '.env\n' > .gitignore \
+  && factory-commit -m 'Real signature forms
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+🤖 Co-Authored-By: Claude <noreply@anthropic.com>' >/dev/null) 2>/dev/null
+body="$(git -C "$w4" log -1 --format=%B)"
+if printf '%s' "$body" | grep -qi -e 'co-authored-by' -e 'generated with' -e 'claude.com' -e '🤖'; then
+  bad_t "real signature forms (bracketed, emoji-prefixed) stripped"
+else ok_t "real signature forms (bracketed, emoji-prefixed) stripped"; fi
+if [ "$(git -C "$w4" log -1 --format=%s)" = "Real signature forms" ]; then
+  ok_t "subject kept with the real signature forms"
+else bad_t "subject with real forms: $(git -C "$w4" log -1 --format=%s)"; fi
+if (cd "$repo" && factory-worktree done g4) >/dev/null 2>&1; then
+  bad_t "done refuses while .env is present"
+else ok_t "done refuses while .env is present"; fi
+if (cd "$repo" && factory-worktree done g4 --delete-ignored) >/dev/null 2>&1; then
+  ok_t "--delete-ignored removes the worktree without --force"
+else bad_t "--delete-ignored failed"; fi
+
+git -C "$repo" config status.showUntrackedFiles no
+(cd "$repo" && factory-worktree new g5) >/dev/null
+w5="$WT/repo/g5"
+(cd "$w5" && mkdir -p sub && printf '.env5\n' > sub/.gitignore && echo s5 > sub/.env5 \
+  && factory-commit -m "ignore env5") >/dev/null 2>&1
+if (cd "$repo" && factory-worktree done g5) >/dev/null 2>&1; then
+  bad_t "ignored-file guard holds with status.showUntrackedFiles=no"
+else ok_t "ignored-file guard holds with status.showUntrackedFiles=no"; fi
+git -C "$repo" config --unset status.showUntrackedFiles
+(cd "$repo" && factory-worktree done g5 --delete-ignored) >/dev/null 2>&1 \
+  && ok_t "g5 cleaned up" || bad_t "g5 cleanup"
+
+if [ -z "$(git -C "$repo" config branch.factory/g4.remote)" ] \
+   && [ -z "$(git -C "$repo" config branch.dev.remote)" ]; then
+  ok_t "no upstream tracking on task or integration branches"
+else bad_t "upstream tracking leaked onto a branch"; fi
+
+# a second, differently-named repo: status --json scope + the post-prompt recheck
+repo2="$tmp/repo2"
+git init -q -b main "$repo2"
+git -C "$repo2" config user.email test@example.com
+git -C "$repo2" config user.name "Test"
+git -C "$repo2" commit -q --allow-empty -m "base 2"
+(cd "$repo2" && factory-worktree new g6) >/dev/null
+out="$(cd "$repo" && factory-status --json 2>/dev/null)"
+if python3 -I -c 'import json,sys; rows = json.load(sys.stdin); sys.exit(0 if any(r["repo"] == "repo2" for r in rows) else 1)' <<<"$out"; then
+  ok_t "factory-status --json with no repo arg lists all repos"
+else bad_t "factory-status --json scope"; fi
+(cd "$WT/repo2/g6" && factory-commit -m "bootstrap g6") >/dev/null 2>&1
+(cd "$repo2" && factory-worktree done g6) >/dev/null 2>&1 && ok_t "g6 cleaned up" || bad_t "g6 cleanup"
+
+(cd "$repo2" && factory-worktree new g7) >/dev/null
+w7="$WT/repo2/g7"
+cp "$tmp/bin/hc" "$tmp/bin/hc.bak"
+cat > "$tmp/bin/hc" <<EOF
+#!/usr/bin/env bash
+n="\$(cat "$tmp/hc.count" 2>/dev/null || echo 0)"
+n=\$((n + 1)); printf '%s' "\$n" > "$tmp/hc.count"
+if [ "\$n" -ge 2 ]; then
+  echo '{"terminals":[{"address":"t7","state":"live","cwd":"'$w7'"}]}'
+else
+  echo '{"terminals":[]}'
+fi
+EOF
+chmod +x "$tmp/bin/hc"
+rm -f "$tmp/hc.count"
+out="$(printf 'y\n' | (cd "$repo2" && factory-worktree prune) 2>/dev/null)"
+if grep -qF -- "kept:      $w7" <<<"$out" && [ -d "$w7" ]; then
+  ok_t "prune re-checks in-use after the prompt (kept)"
+else bad_t "post-prompt in-use recheck: $out"; fi
+cp "$tmp/bin/hc.bak" "$tmp/bin/hc"
+rm -f "$tmp/hc.count"
+(cd "$repo2" && factory-worktree done g7) >/dev/null 2>&1 && ok_t "g7 cleaned up" || bad_t "g7 cleanup"
+
 # --- concurrent factory-commits serialize on the repository lock -------------
 (cd "$repo" && factory-worktree new p1) >/dev/null
 (cd "$repo" && factory-worktree new p2) >/dev/null
